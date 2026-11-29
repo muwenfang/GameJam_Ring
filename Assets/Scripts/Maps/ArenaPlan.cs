@@ -52,9 +52,17 @@ namespace Ring.Maps
 
         public override string ToString()
         {
-            string second = SecondId >= 0
-                ? SecondId.ToString()
-                : (AgainstClone ? "复制体" : "轮空");
+            string second;
+            if (SecondId >= 0)
+            {
+                // 复制体也占一个真实 id（见 Ring.Flow.BellClone），这里标出来免得看成真人。
+                second = AgainstClone ? "复制体#" + SecondId : SecondId.ToString();
+            }
+            else
+            {
+                second = AgainstClone ? "复制体" : "轮空";
+            }
+
             return Map.ToDisplayName() + "：" + FirstId + " vs " + second;
         }
     }
@@ -199,12 +207,19 @@ namespace Ring.Maps
         /// <param name="maxBattles">场次数上限，普通阶段为 3。</param>
         /// <param name="random">注入的随机源。</param>
         /// <param name="allowClone">淘汰制下人数为奇数时，落单者与复制体对决（B12）。</param>
+        /// <param name="cloneIdSelector">
+        /// B12：落单者的复制体 id 生成器。传 null 则落单场次的 SecondId 保持 -1（旧口径，
+        /// 只是「站到场中央」）；传入后该场次的 SecondId 就是复制体的真实 id，
+        /// 于是 AI 选敌、平A 判定、落位都能按正常对手处理——复制体才能真的被打到。
+        /// 生成器返回负数表示这一轮不生成复制体。
+        /// </param>
         public static ArenaPlan Create(
             IReadOnlyList<int> orderedIds,
             IReadOnlyList<BattleMapId> fixedMaps,
             int maxBattles,
             Random random,
-            bool allowClone)
+            bool allowClone,
+            Func<int, int> cloneIdSelector = null)
         {
             if (random == null)
             {
@@ -227,7 +242,18 @@ namespace Ring.Maps
             {
                 int first = ids[i * 2];
                 int second = i * 2 + 1 < ids.Count ? ids[i * 2 + 1] : -1;
-                duels.Add(new ArenaDuel(maps[i], first, second, second < 0 && allowClone));
+                bool againstClone = second < 0 && allowClone;
+                if (againstClone && cloneIdSelector != null)
+                {
+                    int cloneId = cloneIdSelector(first);
+                    // 复制体必须有一个真实 id，否则它只是个「看不见的对手占位」。
+                    if (cloneId > 0)
+                    {
+                        second = cloneId;
+                    }
+                }
+
+                duels.Add(new ArenaDuel(maps[i], first, second, againstClone));
             }
 
             return new ArenaPlan(maps, duels);

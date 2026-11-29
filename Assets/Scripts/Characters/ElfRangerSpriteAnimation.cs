@@ -263,6 +263,26 @@ namespace Ring.Characters
             }
         }
 
+        /// <summary>
+        /// 取消当前单次动作，且**不补发**未结算的命中回调。用于「施法被受击打断」：
+        /// 动作作废、伤害不落地，与 <see cref="Interrupt"/> 的「打断也补结算」语义相反。
+        /// 光晕是独立的持续表现，不随动作取消。
+        /// </summary>
+        public void CancelAction()
+        {
+            if (actionRoutine == null)
+            {
+                return;
+            }
+
+            StopCoroutine(actionRoutine);
+            actionRoutine = null;
+            activeAction = string.Empty;
+            pendingImpact = null;
+            impactFired = true;
+            ResumeLocomotion();
+        }
+
         /// <summary>外部重建 Visual 后重新绑定渲染器并套用当前状态帧。</summary>
         public void RefreshVisual()
         {

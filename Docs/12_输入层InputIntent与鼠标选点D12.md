@@ -214,9 +214,9 @@ dotnet build .check/check.csproj -t:Rebuild -v q --nologo     # 引用真实 Uni
 | 新 Input System | **未装、未用**。全部 `UnityEngine.Input`。将来换包时只需替换 `GameInput.Poll()` 与 `BuildIntent()` 两处轮询，映射表、`InputIntent`、`GridSpace` 均不用动 |
 | `activeInputHandler` | 当前为 `0`（旧版）。若改成 `1`（仅新系统），旧版 `Input.*` 会抛异常，必须先迁移轮询 |
 | 选点与键位冲突 | 默认 `Hover` 不占键；`Click` 默认中键。左键确认会与平A 同时触发，自检会警告 |
-| 25×12 边界 | 文档口径的默认配置；当前 `SampleScene` 是圆形擂台（`Docs/09`），`Origin` / `Columns` / `Rows` 需按实际摆放调整，否则 `AimInsideGrid` 可能大量为 false |
+| 25×12 边界 | 文档口径的默认配置；11-27 起 `MapStage` 已把六张图的 25×12 设计网格统一到世界坐标（见 `Docs/20`），`Origin` / `Columns` / `Rows` 由 `MapScene.Enter()` 重算，不再需要按旧圆形擂台手调 |
 | `Game Plane Z` | 2D 俯视固定 0；若改成带 Z 层次的场景，需按目标层调整 |
 | UI 遮挡 | 依赖场景里的 `EventSystem`（uGUI）。没有时 `Ignore Pointer Over UI` 静默失效，自检给 Info |
 | 执行顺序 | `GameInput` 加了 `[DefaultExecutionOrder(-500)]`，无需在 Project Settings 里手工设置 |
-| M3 选点技能 | 「缚地荆棘」的 3×1 地形、前方 4 格射程与朝向校验**尚未实现**；本轮只把落点格送到 `AbilityCaster.LastAimCell` 与日志 |
+| M3 选点技能 | **已落地（11-27）**：「缚地荆棘」按鼠标落点生成 3×1 地形（`ElfRangerBrambleZone`，目标离开即缠绕），落点按 `RangeCells` 夹取；落点格仍同步到 `AbilityCaster.LastAimCell` 便于排查 |
 | M6 AI | 只有同构的数据结构，AI 行为决策器本身仍未实现（与 `Docs/00` 第五节「人机不会主动走位」一致） |

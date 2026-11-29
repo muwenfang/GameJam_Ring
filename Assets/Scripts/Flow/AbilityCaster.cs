@@ -48,6 +48,28 @@ namespace Ring.Flow
             unitsPerCell = units > 0f ? units : 1f;
         }
 
+        // ---- AI 瞄准覆盖 ----
+        // 全局 GameInput 只有一个鼠标点。AI 施法时绝不能吃它，否则会朝玩家鼠标放技能。
+        private bool hasAiAim;
+        private float aiAimSign = 1f;
+
+        /// <summary>AI 专用：把瞄准方向锁成左右单位向量，绕开 GameInput 的鼠标点。</summary>
+        public void SetAiAim(float sign)
+        {
+            hasAiAim = true;
+            aiAimSign = sign >= 0f ? 1f : -1f;
+        }
+
+        public void ClearAiAim()
+        {
+            hasAiAim = false;
+        }
+
+        public bool HasAiAim
+        {
+            get { return hasAiAim; }
+        }
+
         private CharacterInstance instance;
         private CombatBody body;
         private readonly ProjectileWorld projectiles = new ProjectileWorld();
@@ -66,6 +88,50 @@ namespace Ring.Flow
             new Dictionary<ProjectileState, ProjectileView>();
 
         public int ActiveProjectileCount => projectiles.Count;
+
+        // ---------------- 施法时序（前摇 → 生效 → 后摇） ----------------
+        // 以前 WindupSeconds 只用于推算状态时长：有序列帧的人设按命中帧结算，
+        // 没有对应动画的人设（或纯自身增益）在按下第 0 帧就结算，且前摇期间还能自由走位。
+        // 这里把「前摇 / 生效 / 后摇」变成统一门控，动画命中帧只是前摇的一种表现方式。
+
+        private const float CastRecoverySeconds = 0.2f;
+        private const float InterruptedRecoverySeconds = 0.15f;
+
+        private enum CastPhase
+        {
+            Idle = 0,
+            Windup = 1,
+            Recovery = 2
+        }
+
+        private CastPhase castPhase;
+        private int castSerial;
+        private float castWindupSeconds;
+        private float castElapsed;
+        private float recoveryRemaining;
+        private Coroutine windupRoutine;
+        private AbilitySlot activeCastSlot = AbilitySlot.Id;
+        private string activeCastName = string.Empty;
+        private bool castEffectResolved;
+        private bool castInterruptible;
+        private bool subscribedToDamage;
+
+        /// <summary>前摇中：输入已锁、伤害尚未落地。</summary>
+        public bool IsCasting => castPhase == CastPhase.Windup;
+
+        /// <summary>后摇中：伤害已结算，但还不能接下一个动作。</summary>
+        public bool IsRecovering => castPhase == CastPhase.Recovery;
+
+        /// <summary>前摇或后摇中，平A / 技能都应被拒绝。</summary>
+        public bool IsActionLocked => castPhase != CastPhase.Idle;
+
+        /// <summary>当前动作名，供 HUD / 调试读取。</summary>
+        public string ActiveCastName => activeCastName;
+
+        /// <summary>前摇进度（0-1），已按攻速缩放。</summary>
+        public float CastProgress01 => castPhase == CastPhase.Windup && castWindupSeconds > 0.0001f
+            ? Mathf.Clamp01(castElapsed / castWindupSeconds)
+            : 0f;
 
         private void Awake()
         {
@@ -91,10 +157,12 @@ namespace Ring.Flow
 
             if (instance.IsDead)
             {
+                AbortCastOnDeath();
                 return;
             }
 
             TickMeditation();
+            TickCastState(Time.deltaTime);
 
             GameInput input = GameInput.Instance;
             // AbilityCaster 也可能被场景里的旧对象或 AI 挂载；全局玩家输入只由玩家消费。
@@ -122,6 +190,277 @@ namespace Ring.Flow
             if (enableBasicAttack && input.AttackPressed)
             {
                 BasicAttack();
+            }
+        }
+
+        // ---------------- 施法时序 ----------------
+
+        /// <summary>前摇开始：锁住玩家输入并登记这一轮施法的序号。</summary>
+        private void BeginCastSession(AbilityActivation activation, AbilitySlot slot)
+        {
+            castSerial++;
+            castPhase = CastPhase.Windup;
+            activeCastSlot = slot;
+            activeCastName = activation.Definition != null
+                ? activation.Definition.ToDisplayName()
+                : slot.ToDisplayName();
+            castEffectResolved = false;
+            castInterruptible = true;
+            castWindupSeconds = EffectiveWindup(activation);
+            castElapsed = 0f;
+            recoveryRemaining = 0f;
+
+            // 位移方向在按下瞬间就锁定，前摇期间不能再靠走位抵消后摇。
+            if (body != null)
+            {
+                body.SetMovementLocked(true);
+            }
+
+            EnsureDamageSubscription();
+        }
+
+        /// <summary>前摇时长按攻速缩放；0 表示这一招没有前摇（纯自身增益）。</summary>
+        private float EffectiveWindup(AbilityActivation activation)
+        {
+            float windup = Mathf.Max(0f, activation.WindupSeconds);
+            float actionSpeed = instance != null ? instance.Derived.ActionSpeedMultiplier : 1f;
+            return actionSpeed > 0.01f ? windup / actionSpeed : windup;
+        }
+
+        /// <summary>
+        /// 给「生效」加一道序号与阶段校验：前摇被打断后，动画命中帧 / 计时协程即使晚到也会被丢弃。
+        /// 校验通过时先标记已结算，再执行效果，避免效果自身反弹的伤害把这一招打断。
+        /// </summary>
+        private System.Action GuardEffect(int serial, System.Action effect)
+        {
+            return () =>
+            {
+                if (serial != castSerial || castPhase != CastPhase.Windup || castEffectResolved)
+                {
+                    return;
+                }
+
+                castEffectResolved = true;
+                try
+                {
+                    effect?.Invoke();
+                }
+                finally
+                {
+                    FinishCastSession(serial);
+                }
+            };
+        }
+
+        /// <summary>没有可用动画命中帧时，用 WindupSeconds 计时结算（仍受攻速缩放）。</summary>
+        private void ScheduleTimedResolve(int serial, float windupSeconds, System.Action action)
+        {
+            float seconds = Mathf.Max(0f, windupSeconds);
+            float actionSpeed = instance != null ? instance.Derived.ActionSpeedMultiplier : 1f;
+            if (actionSpeed > 0.01f)
+            {
+                seconds /= actionSpeed;
+            }
+
+            if (seconds <= 0.0001f)
+            {
+                action?.Invoke();
+                return;
+            }
+
+            windupRoutine = StartCoroutine(WindupRoutine(serial, seconds, action));
+        }
+
+        private IEnumerator WindupRoutine(int serial, float seconds, System.Action action)
+        {
+            yield return new WaitForSeconds(seconds);
+            windupRoutine = null;
+            if (serial != castSerial || castPhase != CastPhase.Windup)
+            {
+                yield break;
+            }
+
+            action?.Invoke();
+        }
+
+        /// <summary>生效 → 后摇。只处理当前这一轮施法，旧轮次的回调直接忽略。</summary>
+        private void FinishCastSession(int serial)
+        {
+            if (serial != castSerial || castPhase != CastPhase.Windup)
+            {
+                return;
+            }
+
+            if (windupRoutine != null)
+            {
+                StopCoroutine(windupRoutine);
+                windupRoutine = null;
+            }
+
+            castEffectResolved = true;
+            castPhase = CastPhase.Recovery;
+            recoveryRemaining = CastRecoverySeconds;
+            UnsubscribeDamage();
+            if (body != null)
+            {
+                body.SetMovementLocked(false);
+            }
+        }
+
+        /// <summary>受击打断：前摇作废、命中不落地、冷却不返还。</summary>
+        private void InterruptCast()
+        {
+            if (castPhase != CastPhase.Windup || !castInterruptible || castEffectResolved)
+            {
+                return;
+            }
+
+            string interruptedName = activeCastName;
+            castSerial++; // 让在途的动画命中帧 / 计时回调全部作废
+            if (windupRoutine != null)
+            {
+                StopCoroutine(windupRoutine);
+                windupRoutine = null;
+            }
+
+            CancelCasterAction();
+            castEffectResolved = true;
+            castPhase = CastPhase.Recovery;
+            recoveryRemaining = InterruptedRecoverySeconds;
+            UnsubscribeDamage();
+            if (body != null)
+            {
+                body.SetMovementLocked(false);
+            }
+
+            instance.Abilities?.CancelCast();
+
+            if (logCasts)
+            {
+                Debug.Log("[技能] " + interruptedName + " 被受击打断（前摇作废，冷却不返还）", this);
+            }
+        }
+
+        private void HandleDamaged(DamageEvent evt)
+        {
+            if (instance == null || evt.TargetId != instance.Id)
+            {
+                return;
+            }
+
+            if (castPhase != CastPhase.Windup || !castInterruptible || castEffectResolved)
+            {
+                return;
+            }
+
+            // 持续伤害不打断读条，避免中一发毒就永远放不出技能。
+            if (DamageTags.Has(evt.Tags, DamageTags.DamageOverTime))
+            {
+                return;
+            }
+
+            // 完全免疫且没有消耗护盾：这次受击不构成打断。
+            if (evt.Blocked && evt.Absorbed <= 0f)
+            {
+                return;
+            }
+
+            if (evt.Amount <= 0f && evt.Absorbed <= 0f)
+            {
+                return;
+            }
+
+            InterruptCast();
+        }
+
+        private void TickCastState(float deltaTime)
+        {
+            if (castPhase == CastPhase.Windup)
+            {
+                castElapsed += deltaTime;
+                return;
+            }
+
+            if (castPhase != CastPhase.Recovery)
+            {
+                return;
+            }
+
+            recoveryRemaining -= deltaTime;
+            if (recoveryRemaining <= 0f)
+            {
+                castPhase = CastPhase.Idle;
+                castEffectResolved = false;
+                activeCastName = string.Empty;
+            }
+        }
+
+        private void AbortCastOnDeath()
+        {
+            if (castPhase == CastPhase.Idle && !subscribedToDamage)
+            {
+                return;
+            }
+
+            castSerial++;
+            if (windupRoutine != null)
+            {
+                StopCoroutine(windupRoutine);
+                windupRoutine = null;
+            }
+
+            CancelCasterAction();
+            UnsubscribeDamage();
+            castPhase = CastPhase.Idle;
+            castEffectResolved = false;
+            recoveryRemaining = 0f;
+            if (body != null)
+            {
+                body.SetMovementLocked(false);
+            }
+        }
+
+        private void CancelCasterAction()
+        {
+            SwordAnimation?.CancelAction();
+            StrongmanAnimation?.CancelAction();
+            SpartanAnimation?.CancelAction();
+            RangerAnimation?.CancelAction();
+        }
+
+        private void EnsureDamageSubscription()
+        {
+            // 先减后加：即使上一轮打断/死亡没来得及退订，也不会重复回调。
+            CombatEvents.OnDamaged -= HandleDamaged;
+            CombatEvents.OnDamaged += HandleDamaged;
+            subscribedToDamage = true;
+        }
+
+        private void UnsubscribeDamage()
+        {
+            if (!subscribedToDamage)
+            {
+                return;
+            }
+
+            CombatEvents.OnDamaged -= HandleDamaged;
+            subscribedToDamage = false;
+        }
+
+        private void OnDisable()
+        {
+            UnsubscribeDamage();
+            if (windupRoutine != null)
+            {
+                StopCoroutine(windupRoutine);
+                windupRoutine = null;
+            }
+
+            castPhase = CastPhase.Idle;
+            castEffectResolved = false;
+            if (body != null)
+            {
+                body.SetMovementLocked(false);
             }
         }
 
@@ -163,6 +502,18 @@ namespace Ring.Flow
                 {
                     Debug.LogWarning("[技能] " + slot.ToDisplayName() + " 槽没有技能卡（Loadout 为空），"
                         + "按键 " + (int)slot.ToSkillTier() + " 不会生效。", this);
+                }
+
+                return false;
+            }
+
+            // 前摇/后摇期间不接任何新动作（包括自我提前解除，避免把姿态收掉却不放招）。
+            if (castPhase != CastPhase.Idle)
+            {
+                if (logCasts)
+                {
+                    Debug.Log("[技能] " + (IsCasting ? "前摇" : "后摇") + "中，暂时无法施放 "
+                        + definition.ToDisplayName(), this);
                 }
 
                 return false;
@@ -246,7 +597,8 @@ namespace Ring.Flow
             }
 
             ApplyStance(definition, slot);
-            ExecuteAbility(activation, slot);
+            BeginCastSession(activation, slot);
+            ExecuteAbility(activation, slot, castSerial);
 
             // 斯巴达表现：本我横扫在 ExecuteAbility 内以「命中帧回调」播放（见 TryPlayCasterAction），
             // 这里只补 ExecuteAbility 不会走到动画的两个槽位——自我举盾、超我投矛。
@@ -323,11 +675,12 @@ namespace Ring.Flow
             meditationHealTimer = 0f;
         }
 
-        private void ExecuteAbility(AbilityActivation activation, AbilitySlot slot)
+        private void ExecuteAbility(AbilityActivation activation, AbilitySlot slot, int serial)
         {
             AbilityDefinition definition = activation.Definition;
             if (definition == null)
             {
+                FinishCastSession(serial);
                 return;
             }
 
@@ -340,18 +693,23 @@ namespace Ring.Flow
                     RangerAnimation?.PlayHeal(definition.DurationSeconds);
                 }
 
+                FinishCastSession(serial);
                 return;
             }
 
             if (slot == AbilitySlot.Id && definition.DashCells > 0f)
             {
-                ExecuteDash(definition);
+                // 冲刺方向在按下瞬间锁定，前摇期间鼠标/走位都不能改道。
+                Vec2 dashDirection = GetAimDirection();
+                StartCoroutine(ExecuteDashRoutine(definition, activation, serial, dashDirection));
                 return;
             }
 
             if (definition.Persona == PersonaId.Strongman && slot == AbilitySlot.Superego)
             {
-                ExecuteAnchor(definition);
+                Vec2 anchorDirection = GetAimDirection();
+                System.Action anchor = GuardEffect(serial, () => ExecuteAnchor(definition, anchorDirection));
+                ScheduleTimedResolve(serial, activation.WindupSeconds, anchor);
                 return;
             }
 
@@ -359,18 +717,31 @@ namespace Ring.Flow
             // 由 ElfRangerBrambleZone 负责长出 / 保持 / 消散与「离开即缠绕」。
             if (definition.Shape == AbilityShape.Ground)
             {
-                SpawnBrambleZone(definition);
+                float reach = definition.RangeCells > 0f ? definition.RangeCells : 4f;
+                Vec2 center = GetAimWorldPoint(reach);
+                Vec2 direction = GetAimDirection();
+                System.Action spawn = GuardEffect(serial, () => SpawnBrambleZone(definition, center, direction));
+                ElfRangerSpriteAnimation ranger = RangerAnimation;
+                if (ranger != null && ranger.PlayHeavy(spawn))
+                {
+                    return;
+                }
+
+                ScheduleTimedResolve(serial, activation.WindupSeconds, spawn);
                 return;
             }
 
             if (definition.ProjectileSpeed > 0f &&
                 (definition.Shape == AbilityShape.Line || definition.Shape == AbilityShape.Fan))
             {
+                // 方向在按下瞬间锁定，撒放帧只负责「离弦」。
+                Vec2 direction = GetAimDirection();
+                System.Action release = GuardEffect(serial, () => SpawnProjectiles(definition, slot, direction));
+
                 // 游侠的箭要等「撒放帧」才离弦：破甲重箭用重箭分镜，其余弹道用短弓分镜。
                 ElfRangerSpriteAnimation ranger = RangerAnimation;
                 if (ranger != null)
                 {
-                    System.Action release = () => SpawnProjectiles(definition, slot);
                     bool heavyShot = slot == AbilitySlot.Id;
                     if (heavyShot ? ranger.PlayHeavy(release) : ranger.PlayAttack(release))
                     {
@@ -378,16 +749,17 @@ namespace Ring.Flow
                     }
                 }
 
-                SpawnProjectiles(definition, slot);
+                ScheduleTimedResolve(serial, activation.WindupSeconds, release);
                 return;
             }
 
-            // 朝向在「按下瞬间」锁定：结算要等动画命中帧，届时鼠标可能已经移开了。
+            // 朝向在「按下瞬间」锁定：结算要等前摇结束，届时鼠标可能已经移开了。
             Vec2 aimedDirection = GetAimDirection();
-            System.Action resolve = () => ResolveShape(definition, aimedDirection, definition.Damage, DamageTags.Skill,
+            System.Action resolve = GuardEffect(serial, () => ResolveShape(definition, aimedDirection,
+                definition.Damage, DamageTags.Skill,
                 definition.KnockbackCells, definition.SlowPercent, definition.SlowSeconds,
                 definition.StunSeconds, definition.RootSeconds, definition.DamageTakenBonusPercent,
-                EffectDuration(definition));
+                EffectDuration(definition)));
 
             // 与平A一致：非位移、非弹道的技能也要有挥砍/出拳表现，
             // 否则伤害在第 0 帧就结算，画面上人物纹丝不动 —— 玩家会当成「技能没生效」。
@@ -396,12 +768,12 @@ namespace Ring.Flow
                 return;
             }
 
-            resolve();
+            ScheduleTimedResolve(serial, activation.WindupSeconds, resolve);
         }
 
         // ---------------- 弹道 ----------------
 
-        private void SpawnProjectiles(AbilityDefinition definition, AbilitySlot slot)
+        private void SpawnProjectiles(AbilityDefinition definition, AbilitySlot slot, Vec2 direction)
         {
             // 防御性兜底：普攻任何情况下都不允许生成飞行物（见 ResolveBasicAttack 顶部说明）。
             // 技能槽的弹道（投矛 / 破甲重箭 / 时钟飞刃）仍然走这里。
@@ -411,7 +783,6 @@ namespace Ring.Flow
             }
 
             Vec2 origin = ToVec2(transform.position);
-            Vec2 direction = GetAimDirection();
             float width = definition.AreaWidthCells > 0f ? definition.AreaWidthCells : 0.5f;
             float distance = definition.RangeCells > 0f ? definition.RangeCells : Mathf.Max(1f, definition.AreaLengthCells);
             int tags = (slot == AbilitySlot.BasicAttack ? DamageTags.BasicAttack : DamageTags.Skill)
@@ -478,11 +849,8 @@ namespace Ring.Flow
         /// 游侠「缚地荆棘」：在以瞄准点为中心的位置生成 3×1 荆棘地形。
         /// 地形本身不结算伤害，缠绕由 <see cref="ElfRangerBrambleZone"/> 在目标离开时施加。
         /// </summary>
-        private void SpawnBrambleZone(AbilityDefinition definition)
+        private void SpawnBrambleZone(AbilityDefinition definition, Vec2 center, Vec2 direction)
         {
-            float reach = definition.RangeCells > 0f ? definition.RangeCells : 4f;
-            Vec2 center = GetAimWorldPoint(reach);
-            Vec2 direction = GetAimDirection();
             float duration = definition.DurationSeconds > 0f ? definition.DurationSeconds : 2f;
 
             ElfRangerBrambleZone.Spawn(
@@ -492,9 +860,6 @@ namespace Ring.Flow
                 Mathf.Max(0.5f, definition.AreaWidthCells),
                 duration,
                 instance.Id);
-
-            // 施法表现：投掷后立刻进入重箭分镜（与「投矛复用突刺」同一处理思路）。
-            RangerAnimation?.PlayHeavy(null);
 
             if (logCasts)
             {
@@ -702,28 +1067,121 @@ namespace Ring.Flow
 
         // ---------------- 突进 ----------------
 
-        private void ExecuteDash(AbilityDefinition definition)
+        /// <summary>
+        /// 突进：前摇结束后按 DashSpeedCellsPerSecond 分段推进。
+        /// 以前是 MoveInstant 一次性瞬移，位移与突刺分镜的时长完全对不上。
+        /// 现在每帧走一小步，撞墙就停，命中判定等「位移结束 + 动画命中帧」都满足后再结算一次。
+        /// </summary>
+        private IEnumerator ExecuteDashRoutine(AbilityDefinition definition, AbilityActivation activation, int serial,
+            Vec2 direction)
         {
-            Vec2 direction = GetAimDirection();
-            Vec2 start = ToVec2(transform.position);
-            float distance = Mathf.Max(0f, definition.DashCells);
-            float dashSeconds = definition.DashSpeedCellsPerSecond > 0.01f
-                ? distance / definition.DashSpeedCellsPerSecond
-                : 0.3f;
-            instance.GrantControlImmunity(dashSeconds + 0.1f);
-            Vec2 end = body != null ? body.MoveInstant(direction, distance) : start + direction * distance;
-            float travelled = Vec2.Distance(start, end);
-
-            System.Action resolve = () => ResolveDashHit(definition, start, direction, travelled);
-
-            // 突刺分镜同样按施法者选：剑客放别人的本我冲刺也要有「突刺」这一下，
-            // 否则位移已经发生、画面上却还是跑步帧，手感等同于「按了没反应」。
-            if (TryPlayCasterDash(resolve))
+            float windup = EffectiveWindup(activation);
+            if (windup > 0.0001f)
             {
-                return;
+                yield return new WaitForSeconds(windup);
             }
 
-            resolve();
+            if (serial != castSerial || castPhase != CastPhase.Windup)
+            {
+                yield break;
+            }
+
+            Vec2 start = ToVec2(transform.position);
+            float distanceCells = Mathf.Max(0f, definition.DashCells);
+            float speedCells = definition.DashSpeedCellsPerSecond > 0.01f
+                ? definition.DashSpeedCellsPerSecond
+                : (distanceCells > 0f ? distanceCells / 0.3f : 1f);
+            float duration = speedCells > 0.0001f ? distanceCells / speedCells : 0f;
+            float units = body != null && body.UnitsPerCell > 0f ? body.UnitsPerCell : unitsPerCell;
+            float maxWorld = distanceCells * units;
+
+            // 冲刺开始即霸体：位移途中受伤不打断（受伤照常结算），只靠撞墙/跑满停下。
+            castInterruptible = false;
+            instance.GrantControlImmunity(duration + 0.1f);
+
+            bool animationImpact = false;
+            bool moveDone = false;
+            bool resolved = false;
+            float travelled = 0f;
+
+            System.Action tryResolve = () =>
+            {
+                if (resolved || serial != castSerial || castPhase != CastPhase.Windup)
+                {
+                    return;
+                }
+
+                // 位移与动画都完成才结算：动画命中帧早于位移结束也不会提前截断冲刺距离。
+                if (!moveDone || !animationImpact)
+                {
+                    return;
+                }
+
+                resolved = true;
+                ResolveDashHit(definition, start, direction, travelled);
+                FinishCastSession(serial);
+            };
+
+            bool playing = TryPlayCasterDash(() =>
+            {
+                animationImpact = true;
+                tryResolve();
+            });
+            if (!playing)
+            {
+                animationImpact = true;
+            }
+
+            float elapsed = 0f;
+            Vec2 position = start;
+            while (elapsed < duration && travelled < maxWorld - 0.0001f)
+            {
+                if (instance == null || instance.IsDead)
+                {
+                    yield break;
+                }
+
+                float dt = Mathf.Min(Time.deltaTime, Mathf.Max(0f, duration - elapsed));
+                if (dt <= 0.0001f)
+                {
+                    // 暂停（timeScale=0）时 Time.deltaTime 为 0：等一帧，不能 0 位移直接结算。
+                    yield return null;
+                    continue;
+                }
+
+                float stepCells = Mathf.Min(speedCells * dt, distanceCells);
+                Vec2 next = body != null
+                    ? body.MoveInstant(direction, stepCells)
+                    : position + direction * (stepCells * units);
+                float moved = Vec2.Distance(position, next);
+                if (moved <= 0.0001f)
+                {
+                    // 撞墙：按实际位移结算，不能穿过去。
+                    break;
+                }
+
+                position = next;
+                travelled += moved;
+                elapsed += dt;
+                yield return null;
+            }
+
+            moveDone = true;
+            tryResolve();
+
+            // 动画命中帧可能晚于位移结束（例如力士冲刺的最后一帧）；等它，但加硬上限防卡死。
+            float timeout = 0.8f;
+            while (!resolved && timeout > 0f && serial == castSerial)
+            {
+                timeout -= Time.deltaTime;
+                yield return null;
+            }
+
+            if (!resolved)
+            {
+                animationImpact = true;
+                tryResolve();
+            }
         }
 
         private void ResolveDashHit(AbilityDefinition definition, Vec2 start, Vec2 direction, float travelled)
@@ -844,10 +1302,9 @@ namespace Ring.Flow
 
         // ---------------- 虚手锚定 ----------------
 
-        private void ExecuteAnchor(AbilityDefinition definition)
+        private void ExecuteAnchor(AbilityDefinition definition, Vec2 direction)
         {
             Vec2 origin = ToVec2(transform.position);
-            Vec2 direction = GetAimDirection();
             float width = Mathf.Max(0.5f, definition.AreaWidthCells);
             float length = Mathf.Max(1f, definition.AreaLengthCells > 0f
                 ? definition.AreaLengthCells
@@ -961,6 +1418,11 @@ namespace Ring.Flow
                 return false;
             }
 
+            if (castPhase != CastPhase.Idle)
+            {
+                return false;
+            }
+
             if (!instance.Combat.CanBasicAttack)
             {
                 return false;
@@ -981,6 +1443,15 @@ namespace Ring.Flow
             // 点击只负责「通知释放攻击」：挥砍方向沿用角色当前朝向（A/D 决定的左右），
             // 鼠标在另一侧也不转身。结算要等动画命中帧，这里把方向锁在按下瞬间。
             Vec2 aimedDirection = GetFacingDirection();
+
+            // 平A 也发施法事件：AI 靠「起手名」反推角色，并把平A当成一条在途威胁。
+            CombatEvents.RaiseSkillCast(new SkillCastEvent(
+                instance.Id,
+                AbilitySlot.BasicAttack,
+                definition.ToDisplayName(),
+                aimedDirection,
+                HasAim()));
+
             System.Action resolve = () => ResolveBasicAttack(definition, aimedDirection);
 
             SwordsmanSpriteAnimation animation = SwordAnimation;
@@ -1230,7 +1701,11 @@ namespace Ring.Flow
             Vec2 direction = body != null ? body.FacingVector : Vec2.Right;
 
             GameInput input = GameInput.Instance;
-            if (input != null && input.HasValidAim)
+            if (hasAiAim)
+            {
+                direction = new Vec2(aiAimSign, 0f);
+            }
+            else if (input != null && input.HasValidAim)
             {
                 Vec2 aim = ToVec2(input.AimWorldPoint) - origin;
                 if (aim.SqrMagnitude > 0.001f)
@@ -1270,13 +1745,18 @@ namespace Ring.Flow
 
         private bool HasAim()
         {
+            if (hasAiAim)
+            {
+                return true;
+            }
+
             GameInput input = GameInput.Instance;
             return input != null && input.HasValidAim;
         }
 
         private void RecordAimPoint()
         {
-            if (!logAimPointForSuperego)
+            if (!logAimPointForSuperego || hasAiAim)
             {
                 return;
             }

@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using Ring.Abilities;
 using Ring.Bells;
+using Ring.Combat;
 using Ring.Maps;
 using UnityEngine;
 
@@ -73,11 +74,23 @@ namespace Ring.Flow
         [Tooltip("是否把三场 1v1 的场地与配对打印到 Console。")]
         private bool logArenas = true;
 
+        [Header("击杀 / 淘汰奖励（B6 / B11）")]
+        [SerializeField]
+        [Tooltip("击杀奖励决策点；留空时自动在场景里找，找不到就在本物体上补一个（它不是 UI，只是决策与排队）。")]
+        private KillRewardGate killRewardGate;
+
+        [SerializeField]
+        [Tooltip("是否启用「击杀二选一（夺取/追踪）」与「淘汰取池牌或回血 20%」。关掉则击杀不再产生奖励。")]
+        private bool enableKillRewards = true;
+
         // ---------- 运行时（不序列化） ----------
         private System.Random randomSource;
         private readonly List<BattleMapId> initialMaps = new List<BattleMapId>();
         private BattleMapId displayedMap = BattleMapId.Map01;
         private CharacterInstance pendingDeathVictim;
+
+        /// <summary>最近一次致死伤害的攻击者：victimId → killerId（B6/B11 的奖励要发给谁）。</summary>
+        private readonly Dictionary<int, int> lastKillerByVictim = new Dictionary<int, int>();
 
         /// <summary>场景里的流程控制器。</summary>
         public static GameFlow Instance
@@ -111,6 +124,12 @@ namespace Ring.Flow
         public BellSystem Bells
         {
             get { return bellSystem; }
+        }
+
+        /// <summary>击杀 / 淘汰奖励的决策点；面板绑它的 ChooseA / ChooseB 与 OfferOpened 事件。</summary>
+        public KillRewardGate KillReward
+        {
+            get { return killRewardGate; }
         }
 
         /// <summary>状态变化：(from, to)。UI 只订阅这一个事件即可。</summary>
@@ -199,12 +218,18 @@ namespace Ring.Flow
             Flow.StateChanged += HandleFlowStateChanged;
             Flow.MatchFinished += HandleMatchFinished;
             Flow.TransitionRejected += HandleTransitionRejected;
+
+            // 致死伤害的元数据不在 CharacterInstance.Died 里，从事件总线拿攻击者 id：
+            // 击杀奖励（B6）与淘汰奖励（B11）都必须知道「谁杀的」。
+            CombatEvents.OnDied -= HandleCombatDeath;
+            CombatEvents.OnDied += HandleCombatDeath;
         }
 
         private void Start()
         {
             ResolveDependencies();
             SubscribeBells();
+            SubscribeRewards();
             // 首次进场景也执行一次清场，避免编辑器里残留的运行时状态影响第一局。
             InitializeGame();
         }
@@ -218,7 +243,9 @@ namespace Ring.Flow
                 Flow.TransitionRejected -= HandleTransitionRejected;
             }
 
+            CombatEvents.OnDied -= HandleCombatDeath;
             UnsubscribeBells();
+            UnsubscribeRewards();
 
             if (spawner != null)
             {
@@ -272,8 +299,15 @@ namespace Ring.Flow
             CurrentPlan = null;
             initialMaps.Clear();
             pendingDeathVictim = null;
+            lastKillerByVictim.Clear();
             randomSource = null;
             displayedMap = BattleMaps.ClampToValid(fixedMap);
+
+            // 上一局没结算完的「二选一」直接丢弃：它们指向的角色已经不存在了。
+            if (killRewardGate != null)
+            {
+                killRewardGate.CancelAll();
+            }
 
             // 设置面板可能把 timeScale 留在 0；重开必须恢复正常时间流速。
             Time.timeScale = 1f;
@@ -462,6 +496,7 @@ namespace Ring.Flow
                 return;
             }
 
+            int killerId = TakeKillerOf(character.Id);
             bool isPlayer = character.Id == PlayerId;
             // 收集人设 = 尚无人集齐完整人设 = 普通阶段（B8 复活重分配）。
             bool normalPhase = state == MatchState.Collect;
@@ -488,9 +523,316 @@ namespace Ring.Flow
                     Debug.Log("[流程] " + character.DisplayName + " 在淘汰赛阵亡，已离场。", this);
                 }
 
+                // B11：胜者从组件池取 1 张牌，或放弃取牌恢复 20% 生命。
+                OfferEliminationReward(killerId, character);
                 EvaluateOutcome();
+                return;
             }
-            // 普通阶段：B8 复活 / 重新分配区域 / 重新匹配都在 HandleBellRung 里完成。
+
+            // 普通阶段：B8 复活 / 重新分配区域 / 重新匹配都在 HandleBellRung 里完成，
+            // 回来时被击杀者已经是满血在场状态，正好可以结算 B6 的「夺取 / 追踪」。
+            OfferKillReward(killerId, character);
+        }
+
+        // ---------- B6 / B11 奖励二选一 ----------
+
+        /// <summary>
+        /// B6：击杀后二选一——夺取被击杀者 1 张特质/技能，或追踪他（本次/下次必为位置钟声）。
+        /// 只在普通阶段发；淘汰制下对方的牌已经进组件池，改走 <see cref="OfferEliminationReward"/>。
+        /// </summary>
+        private void OfferKillReward(int killerId, CharacterInstance victim)
+        {
+            if (!enableKillRewards || killRewardGate == null || bellSystem == null || bellSystem.Runtime == null)
+            {
+                return;
+            }
+
+            // 复制体不是参与者，也没有牌可夺；玩家阵亡时击杀者是 AI，不需要问玩家。
+            if (killerId < 0 || killerId == victim.Id || BellClone.IsCloneId(killerId))
+            {
+                return;
+            }
+
+            if (Flow.State != MatchState.Collect)
+            {
+                return;
+            }
+
+            IBellParticipant killer = bellSystem.GetParticipant(killerId);            if (killer == null || !killer.IsInPlay)
+            {
+                return;
+            }
+
+            string card = PreviewStealCard(bellSystem.GetParticipant(victim.Id));
+            bool canSteal = !string.IsNullOrEmpty(card);
+            bool forPlayer = killerId == PlayerId;
+
+            var offer = new KillRewardOffer(KillRewardKind.StealOrTrack, killerId, killer.DisplayName,
+                victim.Id, victim.DisplayName)
+            {
+                Title = "击败 " + victim.DisplayName + " · 奖励二选一",
+                Description = "夺取：永久拿走对手一张特质/技能；追踪：立刻与他再做一次位置钟声。",
+                ChoiceA = canSteal ? KillRewardChoice.StealCard : KillRewardChoice.None,
+                LabelA = canSteal ? "夺取：" + card : "夺取（对手已无牌）",
+                ChoiceB = KillRewardChoice.TrackTarget,
+                LabelB = "追踪：" + victim.DisplayName,
+                DefaultChoice = canSteal ? KillRewardChoice.StealCard : KillRewardChoice.TrackTarget
+            };
+
+            if (logFlow)
+            {
+                Debug.Log("[流程] B6 " + killer.DisplayName + " 击杀 " + victim.DisplayName
+                    + (canSteal ? "，可夺取 " + card + " 或追踪。" : "，对方已无牌，只能追踪。"), this);
+            }
+
+            killRewardGate.TryOffer(offer, forPlayer);
+        }
+
+        /// <summary>B11：淘汰对手后，胜者从组件池取 1 张牌；池空或放弃则恢复 20% 生命。</summary>
+        private void OfferEliminationReward(int killerId, CharacterInstance victim)
+        {
+            // 最后一个对手被击杀时 EvaluateOutcome 可能已经判了胜负，本局结束后不再发奖励。
+            if (Flow.State != MatchState.Elimination)
+            {
+                return;
+            }
+
+            if (killerId < 0 || killerId == victim.Id || BellClone.IsCloneId(killerId))
+            {
+                return;
+            }
+
+            if (bellSystem == null || bellSystem.Runtime == null)
+            {
+                return;
+            }
+
+            IBellParticipant killer = bellSystem.GetParticipant(killerId);
+            if (killer == null || !killer.IsInPlay)
+            {
+                return;
+            }
+
+            if (!enableKillRewards || killRewardGate == null)
+            {
+                return;
+            }
+
+            string card = PreviewPoolCard();
+            if (string.IsNullOrEmpty(card))
+            {
+                // 组件池空：B11 的兜底分支就是回血，不必再问。
+                HealKiller(killerId);
+                return;
+            }
+
+            float heal = HealAmountFor(killerId);
+            bool forPlayer = killerId == PlayerId;
+
+            var offer = new KillRewardOffer(KillRewardKind.PoolOrHeal, killerId, killer.DisplayName,
+                victim.Id, victim.DisplayName)
+            {
+                Title = "淘汰 " + victim.DisplayName + " · 奖励二选一",
+                Description = "取牌：从组件池拿走一张（对手的技能/特质都已在池里）；放弃：恢复生命。",
+                ChoiceA = KillRewardChoice.TakeFromPool,
+                LabelA = "从组件池取走：" + card,
+                ChoiceB = KillRewardChoice.HealInstead,
+                LabelB = "放弃取牌，回复 " + Mathf.RoundToInt(heal) + " 生命",
+                DefaultChoice = KillRewardChoice.TakeFromPool
+            };
+
+            if (logFlow)
+            {
+                Debug.Log("[流程] B11 " + killer.DisplayName + " 淘汰 " + victim.DisplayName
+                    + "，可取 " + card + " 或回血 " + Mathf.RoundToInt(heal) + "。", this);
+            }
+
+            killRewardGate.TryOffer(offer, forPlayer);
+        }
+
+        /// <summary>面板选择落地：所有效果都在这里统一施加，决策点本身不碰规则。</summary>
+        private void HandleRewardResolved(KillRewardOffer offer, KillRewardChoice choice)
+        {
+            if (offer == null || bellSystem == null || bellSystem.Runtime == null)
+            {
+                return;
+            }
+
+            // 面板可能开在本局结束之前、点在本局结束之后：已经结算完的局不再改数值。
+            if (!Flow.State.IsRunning() || Flow.State == MatchState.Loading)
+            {
+                return;
+            }
+
+            switch (choice)
+            {
+                case KillRewardChoice.StealCard:
+                    if (bellSystem.TryStealOneCard(offer.KillerId, offer.VictimId))
+                    {
+                        if (spawner != null)
+                        {
+                            spawner.RefreshLoadouts();
+                        }
+
+                        // 夺取可能让胜者当场集齐完整人设 → 立刻转入淘汰制（B9）。
+                        bellSystem.Runtime.UpdatePhaseFromCompleteSets();
+
+                        if (logFlow)
+                        {
+                            Debug.Log("[流程] B6 " + offer.KillerName + " 夺取了 " + offer.VictimName + " 的一张牌。", this);
+                        }
+                    }
+                    else if (logFlow)
+                    {
+                        Debug.Log("[流程] B6 投降：对手已经无牌可夺。", this);
+                    }
+
+                    break;
+
+                case KillRewardChoice.TrackTarget:
+                    // B5/B10：追踪会立刻强制一次位置钟声，把追踪者换到目标所在区域。
+                    bellSystem.NotifyTracking(offer.KillerId, offer.VictimId);
+                    break;
+
+                case KillRewardChoice.TakeFromPool:
+                    if (bellSystem.TryTakeCardFromPool(offer.KillerId))
+                    {
+                        if (spawner != null)
+                        {
+                            spawner.RefreshLoadouts();
+                        }
+
+                        bellSystem.Runtime.UpdatePhaseFromCompleteSets();
+
+                        if (logFlow)
+                        {
+                            Debug.Log("[流程] B11 " + offer.KillerName + " 从组件池取走一张牌。", this);
+                        }
+                    }
+                    else
+                    {
+                        HealKiller(offer.KillerId);
+                    }
+
+                    break;
+
+                case KillRewardChoice.HealInstead:
+                    HealKiller(offer.KillerId);
+                    break;
+            }
+
+            EvaluateOutcome();
+        }
+
+        /// <summary>B11 的回血分支：按 BellRules.EliminationHealPercent（默认 20%）恢复生命。</summary>
+        private void HealKiller(int killerId)
+        {
+            if (bellSystem == null || spawner == null)
+            {
+                return;
+            }
+
+            CharacterInstance killer = spawner.FindCharacter(killerId);
+            if (killer == null || killer.IsDead)
+            {
+                return;
+            }
+
+            float amount = HealAmountFor(killerId);
+            if (amount <= 0f)
+            {
+                return;
+            }
+
+            killer.Heal(amount);
+            if (logFlow)
+            {
+                Debug.Log("[流程] B11 " + killer.DisplayName + " 放弃取牌，恢复 "
+                    + Mathf.RoundToInt(amount) + " 生命（" + Mathf.RoundToInt(bellSystem.EliminationHealPercent * 100f) + "%）。", this);
+            }
+        }
+
+        private float HealAmountFor(int killerId)
+        {
+            if (bellSystem == null || spawner == null)
+            {
+                return 0f;
+            }
+
+            CharacterInstance killer = spawner.FindCharacter(killerId);
+            if (killer == null)
+            {
+                return 0f;
+            }
+
+            return killer.MaxHealth * Mathf.Clamp01(bellSystem.EliminationHealPercent);
+        }
+
+        /// <summary>B6 面板上的「夺取：」要显示具体哪张牌——按 BellRuntime 的实际顺序预览（特质优先）。</summary>
+        private static string PreviewStealCard(IBellParticipant victim)
+        {
+            if (victim == null)
+            {
+                return null;
+            }
+
+            if (victim.Traits.Count > 0)
+            {
+                return victim.Traits[0].ToDisplayName();
+            }
+
+            return victim.Skills.Count > 0 ? victim.Skills[0].ToDisplayName() : null;
+        }
+
+        /// <summary>B11 面板上的「取走：」同理，预览组件池里的第一张。</summary>
+        private string PreviewPoolCard()
+        {
+            if (bellSystem == null || bellSystem.Runtime == null)
+            {
+                return null;
+            }
+
+            BellComponentPool pool = bellSystem.Runtime.Pool;
+            if (pool.Traits.Count > 0)
+            {
+                return pool.Traits[0].ToDisplayName();
+            }
+
+            return pool.Skills.Count > 0 ? pool.Skills[0].ToDisplayName() : null;
+        }
+
+        private void HandleCombatDeath(DeathEvent evt)
+        {
+            if (evt.VictimId == evt.KillerId)
+            {
+                return;
+            }
+
+            lastKillerByVictim[evt.VictimId] = evt.KillerId;
+        }
+
+        private int TakeKillerOf(int victimId)
+        {
+            int killerId;
+            if (lastKillerByVictim.TryGetValue(victimId, out killerId))
+            {
+                lastKillerByVictim.Remove(victimId);
+                return killerId;
+            }
+
+            return -1;
+        }
+
+        /// <summary>B12：复制体被击败 → 落单者本轮通过（复制体不是参与者，不淘汰、不发牌）。</summary>
+        private void HandleCloneDefeated(int cloneId, int sourceId)
+        {
+            if (logFlow)
+            {
+                Debug.Log("[流程] B12 复制体（id " + cloneId + "）被击败，本体 "
+                    + sourceId + " 本轮通过，等待下一次位置钟声重新配对。", this);
+            }
+
+            EvaluateOutcome();
         }
 
         // ---------- 钟声 ----------
@@ -516,6 +858,34 @@ namespace Ring.Flow
 
             bellSystem.BellRung -= HandleBellRung;
             bellSystem.PhaseChanged -= HandleBellPhaseChanged;
+        }
+
+        private void SubscribeRewards()
+        {
+            if (killRewardGate != null)
+            {
+                killRewardGate.Resolved -= HandleRewardResolved;
+                killRewardGate.Resolved += HandleRewardResolved;
+            }
+
+            if (spawner != null)
+            {
+                spawner.CloneDefeated -= HandleCloneDefeated;
+                spawner.CloneDefeated += HandleCloneDefeated;
+            }
+        }
+
+        private void UnsubscribeRewards()
+        {
+            if (killRewardGate != null)
+            {
+                killRewardGate.Resolved -= HandleRewardResolved;
+            }
+
+            if (spawner != null)
+            {
+                spawner.CloneDefeated -= HandleCloneDefeated;
+            }
         }
 
         private void HandleBellPhaseChanged(BellPhase phase)
@@ -646,7 +1016,7 @@ namespace Ring.Flow
                 : (preferredMaps ?? (previous != null ? previous.ActiveMaps : null));
 
             ArenaPlan plan = ArenaPlanGenerator.Create(
-                ordered, mapsForBuild, battleCount, RandomSource, allowClone);
+                ordered, mapsForBuild, battleCount, RandomSource, allowClone, BellClone.IdOf);
 
             // B8 语义加强：若重抽后仍落在原区域，再抽几次，尽量让「重新分配」看得出来。
             if (relocate && previous != null)
@@ -654,7 +1024,8 @@ namespace Ring.Flow
                 BattleMapId oldMap = previous.MapOf(relocateId);
                 for (int attempt = 0; attempt < 3 && plan.MapOf(relocateId) == oldMap; attempt++)
                 {
-                    plan = ArenaPlanGenerator.Create(ordered, null, battleCount, RandomSource, allowClone);
+                    plan = ArenaPlanGenerator.Create(
+                        ordered, null, battleCount, RandomSource, allowClone, BellClone.IdOf);
                 }
             }
 
@@ -736,6 +1107,34 @@ namespace Ring.Flow
                 if (bellSystem == null)
                 {
                     bellSystem = FindObjectOfType<BellSystem>();
+                }
+            }
+
+            ResolveKillReward();
+        }
+
+        /// <summary>
+        /// 决策点不是 UI：场景里漏挂时在流程物体上补一个，保证击杀二选一不会因为漏拖引用而消失。
+        /// 面板本身仍由用户手工搭建，绑 <see cref="KillRewardGate.ChooseA"/> / <see cref="KillRewardGate.ChooseB"/>。
+        /// </summary>
+        private void ResolveKillReward()
+        {
+            if (killRewardGate == null)
+            {
+                killRewardGate = KillRewardGate.Instance;
+            }
+
+            if (killRewardGate == null)
+            {
+                killRewardGate = FindObjectOfType<KillRewardGate>();
+            }
+
+            if (killRewardGate == null && enableKillRewards && Application.isPlaying)
+            {
+                killRewardGate = gameObject.AddComponent<KillRewardGate>();
+                if (logFlow)
+                {
+                    Debug.Log("[流程] 场景里没有 KillRewardGate，已在流程物体上补建（只做决策与排队，不含 UI）。", this);
                 }
             }
         }

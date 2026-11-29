@@ -16,6 +16,13 @@
 - **W 不进 Jump 键位槽**：`InputBindingTable.CollectIssues` 把「一键绑两动作」判为 Error，`GameInput.LoadBindings` 会因此清档回退；所以 W 保持 `MoveUp` 主键，由 `PlayerMotor` 解释为跳跃。
 - **Z2 蒸汽井盖**：格子来源是 `Manholes_25格` 容器（可手工搭），`SteamMechanic` 有 `Build Manholes If Missing` 兜底生成 25 个固定 1×1 格；**不要再用 `Ground_地面25格` 的 `GetComponentsInChildren<SpriteRenderer>`**（会把它自身算进去，只得 1 格）。运行时生成的格子不写回场景 YAML。
 
+## 钟声淘汰制（11-29 补齐 A1–A3）
+- **奖励二选一的唯一入口是 `KillRewardGate`（决策/排队）→ `GameFlow.HandleRewardResolved`（唯一结算点）**。不要在别处直接调 `TryStealOneCard` / `TryTakeCardFromPool` / `Heal`，否则会出现两套结算。
+- **阶段二分**：收集阶段击杀 → B6「夺取 1 张牌 / 追踪」；淘汰制击杀 → B11「组件池取牌 / 放弃回血 20%」。淘汰制不再发「夺取」，因为 `NotifyDeath` 已先把死者的牌 `StoreAllFrom` 进池，夺取必然空手。
+- **复制体 id = `1000 + 本体 id`**（`BellClone.IdOf`），**不注册**进 `BellParticipantRegistry`：不进淘汰计数、不进组件池、死亡只报 `MatchSpawner.CloneDefeated`。`ArenaPlanGenerator.Create` 必须传 `BellClone.IdOf` 作 `cloneIdSelector`，否则落单场次 `SecondId = -1`，AI 与平A 都找不到对手（复制体等于不存在）。
+- **复制体在 `MatchSpawner.EnsureClones` 里生成，必须早于 `StagePlan`**；`FindById` / `ApplyCellScale` / `RefreshLoadouts` 都要覆盖复制体。
+- **「追踪」会让一次死亡连响两声位置钟声**（死亡钟声 + 追踪钟声），表现层按 `BellResult.Trigger` 区分，别当成 bug。
+
 ## 文档
 - 一般文字说明 → 生成 **docx**。
 - 代码相关说明 → 生成 **markdown**（`Docs/` 目录）。

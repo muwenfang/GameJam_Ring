@@ -1,0 +1,1478 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>AI 行为树 · 线性事件图 —— 完整说明与落地框架（v2.0）</title>
+<meta name="description" content="对《AI 行为树·线性事件图（一条主链走到底）》的逐字转录、结构分析、设计解读与工程落地框架。" />
+<style>
+  :root{
+    --ink:#1b2430; --muted:#5b6b7f; --line:#dbe3ee; --paper:#fff;
+    --primary:#1B4F91; --primary-soft:#eef4fd;
+    --risk:#A5342A; --risk-bg:#fdf1ef; --risk-line:#efc9c2;
+    --calc:#5B3E9B; --calc-bg:#f6f3fc; --calc-line:#ded3f2;
+    --insight:#0F6B5A; --insight-bg:#eff8f5;
+    --io:#33414f; --io-bg:#f4f6f9;
+    --gold:#8A6A1F; --gold-bg:#fdf8e8; --gold-line:#f0dfae;
+  }
+  *{box-sizing:border-box}
+  html{scroll-behavior:smooth}
+  body{
+    margin:0; color:var(--ink);
+    background:
+      radial-gradient(1200px 600px at 88% -8%, #e6eefb 0%, transparent 62%),
+      #f2f5f9;
+    font-family:"Source Han Sans SC","Noto Sans SC","PingFang SC","Microsoft YaHei",system-ui,-apple-system,"Segoe UI",sans-serif;
+    font-size:16px; line-height:1.85;
+    -webkit-font-smoothing:antialiased;
+  }
+  .page{max-width:980px;margin:36px auto 80px;background:var(--paper);border-radius:18px;
+    box-shadow:0 24px 70px rgba(18,42,80,.10),0 2px 10px rgba(18,42,80,.06);overflow:hidden}
+  .inner{padding:56px 64px 76px}
+
+  /* ---------- 封面 ---------- */
+  .cover{position:relative;overflow:hidden;color:#fff;padding:60px 64px 54px;
+    background:linear-gradient(135deg,#0c2748 0%,#14487f 58%,#1c6aa6 100%)}
+  .cover:before{content:"";position:absolute;right:-90px;top:-110px;width:360px;height:360px;border-radius:50%;
+    background:radial-gradient(circle,rgba(255,255,255,.18),transparent 68%)}
+  .cover:after{content:"";position:absolute;left:0;right:0;bottom:0;height:1px;background:rgba(255,255,255,.18)}
+  .kicker{letter-spacing:.3em;font-size:11.5px;font-weight:600;opacity:.72}
+  .cover h1{position:relative;font-size:41px;line-height:1.22;margin:18px 0 12px;font-weight:800;letter-spacing:.01em}
+  .cover .sub{position:relative;font-size:17px;line-height:1.7;opacity:.87;max-width:660px}
+  .meta{position:relative;display:flex;flex-wrap:wrap;gap:9px;margin-top:30px}
+  .meta span{font-size:12.5px;padding:5px 13px;border:1px solid rgba(255,255,255,.3);
+    border-radius:999px;background:rgba(255,255,255,.08)}
+
+  /* ---------- 摘要 ---------- */
+  .abstract{margin:0 0 8px;padding:24px 28px;background:#f4f8fe;border-left:5px solid var(--primary);
+    font-size:16.5px;color:#20303f}
+  .abstract b{color:var(--primary)}
+
+  /* ---------- 标题 ---------- */
+  h2{font-size:25px;line-height:1.4;margin:58px 0 14px;padding-bottom:10px;
+    border-bottom:2px solid #e5ecf6;color:#0f2748;font-weight:700}
+  h2 .num{display:inline-block;margin-right:12px;font:800 14px/1 ui-monospace,Consolas,monospace;
+    color:#fff;background:var(--primary);padding:7px 9px;border-radius:7px;vertical-align:3px;letter-spacing:.04em}
+  h3{font-size:18.5px;margin:34px 0 10px;color:#15335c;font-weight:700}
+  h4{font-size:16px;margin:22px 0 8px;color:#20364f;font-weight:700}
+  p{margin:10px 0}
+  a{color:var(--primary);text-decoration:none;border-bottom:1px solid rgba(27,79,145,.25)}
+  a:hover{border-bottom-color:var(--primary)}
+  ul,ol{margin:10px 0;padding-left:22px}
+  li{margin:5px 0}
+  code{font-family:ui-monospace,Consolas,"Cascadia Mono",monospace;font-size:.9em;
+    background:#eef2f7;color:#1b3a63;padding:1px 5px;border-radius:4px}
+  strong{color:#12305a}
+
+  /* ---------- 目录 ---------- */
+  .toc{margin:30px 0 6px;padding:26px 28px;background:#fafbfd;border:1px solid #e5ebf4;border-radius:14px}
+  .toc h2{border:0;margin:0 0 14px;padding:0;font-size:15px;letter-spacing:.16em;color:var(--muted)}
+  .toc ol{list-style:none;margin:0;padding:0;display:grid;grid-template-columns:1fr 1fr;gap:6px 28px;
+    counter-reset:toc}
+  .toc li{counter-increment:toc;margin:0}
+  .toc a{display:block;padding:5px 0;border:0;color:#20303f;font-size:14.5px}
+  .toc a:before{content:counter(toc,decimal-leading-zero);font:700 11px/1 ui-monospace,monospace;
+    color:#93a6be;margin-right:9px}
+  .toc a:hover{color:var(--primary)}
+
+  /* ---------- 通用盒子 ---------- */
+  .quote{background:#f8fafc;border-left:4px solid #8fa3bd;padding:12px 16px;
+    border-radius:0 8px 8px 0;color:#24303f;font-size:15px;margin:12px 0}
+  .quote .src{display:block;margin-top:6px;font-size:12px;color:#7b8ca3;letter-spacing:.08em}
+  .insight{background:var(--insight-bg);border-left:4px solid #12806a;padding:14px 18px;
+    border-radius:0 10px 10px 0;margin:16px 0}
+  .insight .t{font-size:12px;font-weight:700;color:var(--insight);letter-spacing:.16em;margin-bottom:4px}
+  .insight ul{margin:6px 0 0;padding-left:18px}
+  .insight li{font-size:14.8px}
+  .io{background:var(--io-bg);border:1px solid #e0e6ee;border-radius:10px;padding:12px 16px;
+    font-size:14px;color:var(--io);margin:14px 0}
+  .io b{color:var(--primary);letter-spacing:.06em}
+  .note{background:var(--gold-bg);border:1px solid var(--gold-line);border-radius:10px;
+    padding:14px 18px;margin:16px 0;font-size:14.8px}
+  .note .t{font-weight:700;color:var(--gold);letter-spacing:.08em;font-size:13px;margin-bottom:4px}
+  .warn{background:#fff4f2;border:1px solid #f3cec7;border-radius:10px;padding:14px 18px;
+    margin:16px 0;font-size:14.8px}
+  .warn .t{font-weight:700;color:var(--risk);letter-spacing:.08em;font-size:13px;margin-bottom:4px}
+
+  /* ---------- 表格 ---------- */
+  table{width:100%;border-collapse:collapse;margin:16px 0;font-size:14.5px}
+  th{background:#eef3fa;color:#16345c;text-align:left;font-weight:700}
+  th,td{border:1px solid #dde4ee;padding:9px 12px;vertical-align:top}
+  tbody tr:nth-child(even){background:#fafcfe}
+  td code{background:#f0f4f9}
+  .tbl-cap{font-size:12.5px;color:#7b8ca3;margin:-6px 0 18px}
+
+  /* ---------- 流条 ---------- */
+  .flow{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin:20px 0 6px}
+  .flow .node{font-size:13px;padding:8px 12px;border-radius:9px;border:1px solid #cfdcf0;
+    background:#f3f7fd;color:#17406f;white-space:nowrap}
+  .flow .node b{font-family:ui-monospace,Consolas,monospace;margin-right:6px;color:var(--primary)}
+  .flow .node.calc{background:var(--calc-bg);border-color:var(--calc-line);color:#4a317f}
+  .flow .node.calc b{color:var(--calc)}
+  .flow .node.out{background:#eef8f4;border-color:#c8e6dd;color:#0d5c4d}
+  .flow .node.out b{color:#0d6b58}
+  .flow .arw{color:#9aa8bb;font-size:12px}
+
+  /* ---------- 阶段卡 ---------- */
+  .stage{border:1px solid var(--line);border-radius:14px;margin:28px 0;overflow:hidden;
+    background:#fff;box-shadow:0 1px 2px rgba(16,38,72,.04)}
+  .stage-head{padding:18px 26px 16px;background:linear-gradient(135deg,#edf4fd,#f9fbff);
+    border-bottom:1px solid #e2eaf6}
+  .stage-head .no{font:700 11.5px/1 ui-monospace,Consolas,monospace;color:var(--primary);
+    letter-spacing:.18em}
+  .stage-head h3{margin:7px 0 6px;font-size:20px;color:#102c50}
+  .stage-head .q{color:#41546c;font-size:15px}
+  .stage-body{padding:20px 26px 24px}
+  .stage-tag{float:right;font-size:11.5px;letter-spacing:.1em;color:#5d7390;border:1px solid #cfdcec;
+    background:#fff;border-radius:999px;padding:3px 10px;margin-top:2px}
+
+  .risk{background:var(--risk-bg);border:1px solid var(--risk-line);border-radius:10px;
+    padding:14px 16px;margin:14px 0}
+  .risk .lbl{display:inline-block;font-size:11.5px;font-weight:700;color:var(--risk);
+    letter-spacing:.14em;margin-bottom:6px}
+  .risk .row{display:flex;gap:12px;font-size:15px;margin:5px 0}
+  .risk .k{flex:0 0 66px;color:var(--risk);font-weight:600}
+  .risk .back{color:#7d6a66;font-size:14px;margin-top:6px}
+
+  .calc{background:var(--calc-bg);border:1px solid var(--calc-line);border-radius:10px;
+    padding:16px 18px;margin:14px 0}
+  .calc .lbl{font-size:11.5px;font-weight:700;color:var(--calc);letter-spacing:.14em}
+  .calc ol{list-style:none;margin:10px 0 0;padding:0;counter-reset:c}
+  .calc li{counter-increment:c;position:relative;padding:7px 0 7px 36px;font-size:14.8px;
+    border-bottom:1px dashed #e3daf4}
+  .calc li:last-child{border-bottom:0}
+  .calc li:before{content:counter(c,decimal-leading-zero);position:absolute;left:0;top:9px;
+    width:26px;height:20px;line-height:20px;text-align:center;font:700 11px/20px ui-monospace,monospace;
+    color:var(--calc);background:#e9e1f8;border-radius:5px}
+
+  /* ---------- 代码 ---------- */
+  .code-wrap{margin:18px 0;border-radius:10px;overflow:hidden;border:1px solid #1e2b3a}
+  .code-t{background:#182433;color:#9db2c9;font:12px ui-monospace,Consolas,monospace;
+    padding:8px 15px;letter-spacing:.06em;border-bottom:1px solid #24344a}
+  pre.code{margin:0;background:#0f1720;color:#d7e3f2;padding:16px 18px;overflow:auto;
+    font:13px/1.72 ui-monospace,Consolas,"Cascadia Mono",monospace;tab-size:4}
+  pre.code .c{color:#6f8aa6}
+  pre.code .k{color:#8ab4f8}
+  pre.code .s{color:#a5d6a7}
+
+  /* ---------- 标签 ---------- */
+  .chips{display:flex;flex-wrap:wrap;gap:6px;margin:8px 0}
+  .chip{font-size:12.5px;padding:3px 10px;border-radius:999px;background:#eef3fa;color:#25466f;
+    border:1px solid #d8e2f0}
+  .chip.r{background:var(--risk-bg);border-color:var(--risk-line);color:var(--risk)}
+  .chip.p{background:var(--calc-bg);border-color:var(--calc-line);color:var(--calc)}
+  .chip.g{background:var(--insight-bg);border-color:#c8e6dd;color:var(--insight)}
+
+  .kbd{display:inline-block;font:12px ui-monospace,monospace;padding:1px 6px;border:1px solid #c6d2e2;
+    border-bottom-width:2px;border-radius:4px;background:#fff;color:#26405f}
+  .hr{height:1px;background:linear-gradient(90deg,#e3eaf4,transparent);margin:34px 0}
+  .footer{margin-top:60px;padding-top:22px;border-top:1px solid #e4ebf4;color:#8595aa;font-size:13px}
+  .footer b{color:#4a5d74}
+
+  @media (max-width:760px){
+    .page{margin:0;border-radius:0}
+    .inner{padding:34px 22px 56px}
+    .cover{padding:40px 22px 36px}
+    .cover h1{font-size:30px}
+    .toc ol{grid-template-columns:1fr}
+    h2{font-size:21px}
+    .stage-head,.stage-body{padding-left:18px;padding-right:18px}
+  }
+  @media print{
+    body{background:#fff}
+    .page{box-shadow:none;margin:0;max-width:none;border-radius:0}
+    .cover{print-color-adjust:exact;-webkit-print-color-adjust:exact}
+    .stage,.code-wrap,table{break-inside:avoid}
+    a{color:#000;border:0}
+    .toc{break-after:page}
+  }
+</style>
+</head>
+<body>
+<article class="page">
+
+  <header class="cover">
+    <div class="kicker">GAME DESIGN · 人机决策 · 结构说明</div>
+    <h1>AI 行为树 · 线性事件图</h1>
+    <div class="sub">一条主链走到底：原图逐字转录、结构纠正、设计原理，以及一套能直接写进 Unity 工程的守卫链框架。</div>
+    <div class="meta">
+      <span>版本 v2.0 · 完整版</span>
+      <span>源图 4025 × 1042</span>
+      <span>节点 S0 – S7</span>
+      <span>6 角色 / 30 技能</span>
+      <span>2026-11-29</span>
+    </div>
+  </header>
+
+  <div class="inner">
+
+    <div class="abstract">
+      <b>一句话：它不是一棵树，而是一条守卫链。</b><br />
+      每 0.1 秒，AI 从 S0 出发沿着一条固定的链往下走。哪一个节点先命中自己的「情况一」，它就执行那个动作、
+      然后回到 S0，<b>这个 tick 就结束</b>；一个都没命中，才轮到 S7 出手。节点的先后次序，就是优先级本身。
+    </div>
+
+    <div class="note" style="margin-top:26px">
+      <div class="t">v2 相对 v1 的五项修订</div>
+      <ol style="margin:8px 0 0;padding-left:20px">
+        <li>纠正执行语义：不是「条件不满足就继续」，而是<b>命中即接管、接管即结束 tick</b>。</li>
+        <li>补全正文：原图 8 列全部转录（判定问题、情况一、细则），不再有「未转录」的占位。</li>
+        <li>校正阶段名：刷新评估 / 朝向决策 / 感知与推算 / 威胁规避 / 自我时机 / 走位管理 / 命中预判 / 技能选择执行。</li>
+        <li>校正节点编号：图上标的是 <b>S0–S7</b>；旧稿的 50–57 仅作兼容编号保留。</li>
+        <li>校正步骤数：S2 是 ①–⑨ 共 9 个编号步骤，外加一个黄框（技能池说明）和一个蓝框（隔离约束）。</li>
+      </ol>
+    </div>
+
+    <nav class="toc">
+      <h2>目录</h2>
+      <ol>
+        <li><a href="#s01">文档说明：材料、方法与阅读约定</a></li>
+        <li><a href="#s02">图的整体结构：一条被拍平的树</a></li>
+        <li><a href="#s03">八阶段总览</a></li>
+        <li><a href="#s04">逐阶段说明（S0–S7 全文）</a></li>
+        <li><a href="#s05">设计特征、证据与待拍板问题</a></li>
+        <li><a href="#s06">落地框架：把链写成代码</a></li>
+        <li><a href="#s07">接入本工程：现状、改点与里程碑</a></li>
+        <li><a href="#s08">转录完整性、术语与修订记录</a></li>
+      </ol>
+    </nav>
+
+    <!-- ============================================================ -->
+    <h2 id="s01"><span class="num">01</span>文档说明：材料、方法与阅读约定</h2>
+
+    <h3>1.1 这份文档解决什么问题</h3>
+    <p>
+      源图是一张横向长图（4025×1042），把一套完整的 1v1 人机决策流程压进了 8 列。它信息密度极高，
+      但存在三个阅读障碍：<strong>字太小</strong>、<strong>连线容易被误读</strong>、
+      <strong>大量规则藏在细则框里</strong>。v1 稿件因此只写了骨架，正文大面积标注「未转录」。
+      本版的目标是把它补成一份<strong>可以照着实现</strong>的文档：原文一字不改地转录，结构讲清楚，
+      再把「怎么落到代码」单独展开。
+    </p>
+
+    <h3>1.2 材料与方法</h3>
+    <ul>
+      <li><b>源图</b>：<code>4025 × 1042</code> 的 PNG/WebP 信息图，标题《AI 行为树·线性事件图（一条主链走到底）》。</li>
+      <li><b>转录方式</b>：按 8 列切成 8 张竖图，每张放大 2 倍后逐字辨读；顶部通栏说明再单独切片复核一次。
+        所有标为「原图」的引文都按原图用字与标点，包括「平A」「超杀」这类不统一的写法（见 8.2）。</li>
+      <li><b>分析方式</b>：先还原图的执行语义，再判断它属于哪一类决策结构，最后才谈实现。
+        凡是超出原图的推断，一律放进「解读」或「待拍板」，不与转录混排。</li>
+    </ul>
+
+    <h3>1.3 阅读约定</h3>
+    <table>
+      <thead><tr><th style="width:130px">样式</th><th>含义</th></tr></thead>
+      <tbody>
+        <tr><td>灰色左线引用块</td><td><b>原图转录</b>：判定问题、情况一、细则的逐字内容。</td></tr>
+        <tr><td>红色框</td><td><b>情况一</b>：命中后执行的动作与返回位置。</td></tr>
+        <tr><td>紫色编号块</td><td><b>纯计算步骤</b>：S2 的 ①–⑨，只产出数据，不产出动作。</td></tr>
+        <tr><td>青色「解读」</td><td><b>分析</b>：这张图为什么这样设计、实现时要注意什么。</td></tr>
+        <tr><td>深色代码块</td><td><b>参考实现</b>：C# 骨架，用于表达结构，不是可直接编译的成品。</td></tr>
+      </tbody>
+    </table>
+
+    <h3>1.4 边界</h3>
+    <p>
+      本文说明的是<strong>图</strong>，不是当前工程已经实现的东西。工程侧的人机 AI 仍处于未实现状态（M6），
+      现有 <code>AbilityCaster</code> 只服务玩家。因此第 06 节给的是「按图实现」的框架，
+      第 07 节才谈「接到这个工程里要改哪几处」。两者不要混着读。
+    </p>
+    <p>
+      另外，图中的数值（射程、误差档、阈值）是<strong>设计口径</strong>。工程的
+      <code>AbilityCatalog</code> 里已有 30 条技能与数值，二者需要对齐；
+      对不上的地方在第 07 节集中列出，不在正文里悄悄改数。
+    </p>
+
+    <!-- ============================================================ -->
+    <h2 id="s02"><span class="num">02</span>图的整体结构：一条被拍平的树</h2>
+
+    <h3>2.1 为什么它看起来像树，跑起来像链</h3>
+    <p>
+      图的名字叫「行为树」，八列也确实像树的八个分支。但读执行说明会发现：<strong>每一列只有两个出口</strong>——
+      命中「情况一」就执行并回到起点；没命中就沿箭头进入下一列。没有任何一列需要「先评估完所有子节点再选一个」，
+      也没有并行的成功/失败回流。这正是<strong>责任链（chain of responsibility）</strong>，
+      或者更准确地说，是<strong>带守卫子句的线性状态机</strong>（guard-clause chain）。
+    </p>
+    <p>
+      把它当经典 Behavior Tree 实现会多出两种无用的东西：组合节点（Selector/Sequence）与黑板轮询。
+      而这里真正需要的只有三件事：<b>固定顺序</b>、<b>每个节点的「命中即返回」</b>、<b>每 tick 从零开始</b>。
+    </p>
+
+    <div class="quote">
+      每 0.1 秒执行一遍：从步骤 1 顺箭头走到步骤 8。任一步出现「情况一」就执行该动作并 ↺ 回到步骤 1，
+      本 tick 结束；没出现就沿箭头进入下一步。步骤 8 放完技能同样回到步骤 1——
+      每个 tick 都必须重新过步骤 3 的威胁判定，所以不存在「攻击之后就不再躲技能」的时段。
+      唯一的空窗是技能前摇 0.1–0.5 秒硬直（不可取消），因此【放不放】必须在步骤 7 之前用步骤 3 的威胁表算清。
+      一个角色带 5 个技能（特质/平A/本我/自我/超杀各 1），30 是 6 角色全池；
+      感知推算 + 技能组差距在步骤 3，5 个技能分别落在步骤 5/7/8。
+      <span class="src">—— 原图顶部通栏说明（逐字转录）</span>
+    </div>
+
+    <p>
+      这段说明里有四个关键约束，值得单独拎出来：
+    </p>
+    <ol>
+      <li><b>固定节拍</b>：0.1 秒一次，10 Hz。不是「事件驱动」，而是「轮询驱动」。</li>
+      <li><b>单 tick 单动作</b>：命中即返回，一个 tick 最多执行一个动作。</li>
+      <li><b>无记忆</b>：下一 tick 从 S0 重来，不保留「上次打到哪」这种游标。</li>
+      <li><b>唯一的不可逆窗口</b>：技能前摇 0.1–0.5 秒不可取消。所以「放不放」必须提前算，不能放完再补躲。</li>
+    </ol>
+
+    <h3>2.2 执行语义</h3>
+    <p>把上面的说明写成伪代码，只有十来行，但每一行都有对应图上的约束：</p>
+
+    <div class="code-wrap">
+      <div class="code-t">执行语义（与图一一对应）</div>
+<pre class="code">每 0.1s tick:
+    ctx ← 采集本 tick 的可见信息        <span class="c">// S2 ① 只采集「看得见」的</span>
+    for stage in [S0, S1, S2, S3, S4, S5, S6, S7]:
+        r ← stage.evaluate(ctx)
+        if r == HANDLED:
+            actuator.execute(r.action)   <span class="c">// 执行该动作</span>
+            return                        <span class="c">// ↺ 回到步骤 1，本 tick 结束</span>
+        <span class="c">// CONTINUE：沿箭头进入下一步</span>
+    idle()                                <span class="c">// 理论上到不了；防御性兜底</span></pre>
+    </div>
+
+    <p>
+      注意 S3 的返回箭头写的是「先回到步骤 1 再重新走一遍」，图顶却说「回到步骤 1，本 tick 结束」。
+      这是原图唯一的措辞冲突（见 5.8 第 1 条）。实现上建议<strong>一律结束 tick</strong>，
+      理由很简单：一个 tick 内做两个动作，会让「0.1 秒一个决策」的时间预算失效，
+      也会让闪避的无敌帧（1 个 tick）与后续动作产生重叠。
+    </p>
+
+    <h3>2.3 图元：三种方框、两种连线</h3>
+    <table>
+      <thead><tr><th style="width:150px">图元</th><th style="width:120px">外观</th><th>语义</th></tr></thead>
+      <tbody>
+        <tr><td>判定框</td><td>蓝色圆角矩形</td><td>节点标题 + 一个问句。问句的答案只有「命中情况一 / 未命中」两种。</td></tr>
+        <tr><td>情况一</td><td>浅红矩形</td><td>命中后执行的<strong>唯一动作</strong>，以及回到哪个步骤。红色越深，越接近「不可逆」。</td></tr>
+        <tr><td>细则框</td><td>浅灰/浅紫矩形</td><td>判定内部的算法细节。它不参与流程跳转，只决定「命中/不命中」。</td></tr>
+        <tr><td>横向箭头</td><td>蓝色细箭头</td><td>未命中 → 进入下一列。这是主链。</td></tr>
+        <tr><td>纵向箭头</td><td>红色细箭头</td><td>判定 → 情况一；以及情况一 →（↺ 回到起点）。</td></tr>
+      </tbody>
+    </table>
+
+    <h3>2.4 时间预算</h3>
+    <p>
+      0.1 秒的 tick 与 0.1–0.5 秒的前摇，决定了整棵树的「节奏感」。把两者画在同一条时间轴上，
+      就能看出为什么「放不放」必须前置判断：
+    </p>
+    <table>
+      <thead><tr><th style="width:190px">时间段</th><th>AI 在做什么</th><th>能不能改主意</th></tr></thead>
+      <tbody>
+        <tr><td>t = 0（tick 开始）</td><td>从 S0 走到 S7，做一次完整决策</td><td>可以</td></tr>
+        <tr><td>t = 0 ～ 0.1</td><td>执行动作（移动 / 转身 / 闪避 / 施法）</td><td>不能，动作已下发</td></tr>
+        <tr><td>施法后 0.1 ～ 0.5 秒</td><td><b>前摇硬直</b>：不可取消、不能闪避</td><td><b>完全不能</b>（唯一的不可逆窗口）</td></tr>
+        <tr><td>下一个 0.1 秒边界</td><td>重新从 S0 感知、重新判威胁</td><td>恢复</td></tr>
+      </tbody>
+    </table>
+    <p>
+      所以「打完这一下再躲」在架构上就是不可能的：等你打完，威胁已经结算了。这也解释了为什么
+      S3（威胁规避）排在 S6（命中预判）与 S7（出手）之前，而不是之后。
+    </p>
+
+    <div class="insight">
+      <div class="t">解读 · 顺序即优先级</div>
+      <ul>
+        <li>链的列序 = 优先级：越靠前，越倾向于「先保命/先复位」，越靠后越倾向于「进攻」。</li>
+        <li>因此插入一个新节点是有代价的：它会改变它之后所有节点的可达性。加规则前先问「它应该排在谁的后面」。</li>
+        <li>把 S2 放在第三位是刻意的：先看清，再决定躲不躲，最后才决定打不打。信息永远先于动作。</li>
+      </ul>
+    </div>
+
+    <h3>2.5 编号与命名</h3>
+    <p>
+      图上每个判定框的序号是 <b>S0–S7</b>，标题里还带一个人力可读的名字。旧稿把它们写成 50–57，
+      容易与工程里的 <code>CharacterInstance.Id</code>（0–5）混淆。本版统一用 S 编号；
+      如果某些外部文档已经引用了 50–57，可以按下面的对照表换算，但代码里请只用 S 编号。
+    </p>
+    <table>
+      <thead><tr><th style="width:90px">图上</th><th style="width:90px">旧稿</th><th>名称</th><th>判定问题</th><th style="width:110px">类型</th></tr></thead>
+      <tbody>
+        <tr><td>S0</td><td>50</td><td>刷新评估</td><td>姿态、眩晕、定身、前摇 正常吗？</td><td>门禁</td></tr>
+        <tr><td>S1</td><td>51</td><td>朝向决策</td><td>脸正对着对手吗？</td><td>门禁</td></tr>
+        <tr><td>S2</td><td>52</td><td>感知与推算</td><td>（无问句，纯计算，永远往下走）</td><td>计算</td></tr>
+        <tr><td>S3</td><td>53</td><td>威胁规避</td><td>对方抬手 / 弹道飞来 / 脚下有荆棘吗？</td><td>输出</td></tr>
+        <tr><td>S4</td><td>54</td><td>自我时机</td><td>血少而且安全，值得用我那 1 个自我技能吗？</td><td>输出</td></tr>
+        <tr><td>S5</td><td>55</td><td>走位管理</td><td>距离和高度合适吗？</td><td>输出</td></tr>
+        <tr><td>S6</td><td>56</td><td>命中预判</td><td>我带的 3 个攻击技能里，现在有真能打中的吗？</td><td>输出</td></tr>
+        <tr><td>S7</td><td>57</td><td>技能选择执行</td><td>从打得到的（最多 3 个攻击技能 + 1 特质）里挑一个出手</td><td>输出</td></tr>
+      </tbody>
+    </table>
+    <p class="tbl-cap">S2 没有「情况一」，这是它与其他七列最大的不同：它只写黑板，不做动作。</p>
+
+    <!-- ============================================================ -->
+    <h2 id="s03"><span class="num">03</span>八阶段总览</h2>
+
+    <p>先看整条链的形状，再逐列读。下面这条流条把「命中—返回」的短路关系画了出来：</p>
+
+    <div class="flow">
+      <span class="node"><b>S0</b>刷新</span><span class="arw">→</span>
+      <span class="node"><b>S1</b>朝向</span><span class="arw">→</span>
+      <span class="node calc"><b>S2</b>感知</span><span class="arw">→</span>
+      <span class="node out"><b>S3</b>规避</span><span class="arw">→</span>
+      <span class="node out"><b>S4</b>自我</span><span class="arw">→</span>
+      <span class="node out"><b>S5</b>走位</span><span class="arw">→</span>
+      <span class="node out"><b>S6</b>预判</span><span class="arw">→</span>
+      <span class="node out"><b>S7</b>出手</span>
+    </div>
+    <p class="tbl-cap">任一节点命中「情况一」→ 执行 → ↺ 回 S0，本 tick 结束。S2 永远不命中，只往下走。</p>
+
+    <table>
+      <thead>
+        <tr><th style="width:60px">节点</th><th style="width:130px">名称</th><th>命中后做什么</th><th style="width:130px">回到</th></tr>
+      </thead>
+      <tbody>
+        <tr><td><b>S0</b></td><td>刷新评估</td><td>举盾且无威胁 → 解除姿态；调息/重装/眩晕/定身/前摇 → 等待</td><td>下一 tick 从 S0</td></tr>
+        <tr><td><b>S1</b></td><td>朝向决策</td><td>转身 <code>face</code>，面向对手</td><td><b>S1 再看一次</b>（唯一就地重试）</td></tr>
+        <tr><td><b>S2</b></td><td>感知与推算</td><td>不产生动作，产出「感知快照」</td><td>直接到 S3</td></tr>
+        <tr><td><b>S3</b></td><td>威胁规避</td><td>按招式形状选躲法 → 立刻输出动作</td><td>S0（tick 结束）</td></tr>
+        <tr><td><b>S4</b></td><td>自我时机</td><td>放出自己带的那个自我技能 → 回血 / 加防</td><td>S0</td></tr>
+        <tr><td><b>S5</b></td><td>走位管理</td><td>劣势→拉开；强势→找人；太高→等落地</td><td>S0</td></tr>
+        <tr><td><b>S6</b></td><td>命中预判</td><td>一个都打不中 → 前压/后退/等冷却</td><td>S0</td></tr>
+        <tr><td><b>S7</b></td><td>技能选择执行</td><td>挑中 → 放技能（tick 结束）；挑不中 → 等 0.1s</td><td>S0</td></tr>
+      </tbody>
+    </table>
+
+    <h3>3.1 三个数量关系</h3>
+    <ul>
+      <li><b>5 = 一个角色的技能数</b>：特质 ×1、平A ×1、本我 ×1、自我 ×1、超我 ×1。</li>
+      <li><b>30 = 6 个角色的公开池</b>：特质与平A 跟角色绑定；本我/自我/超我各从 6 个池里抽 1 个，双方不重复。</li>
+      <li><b>3 = 一个角色能用来进攻的技能数</b>：平A、本我、超我。自我只用于回血/加防；特质是被动，但在 S7 里以「改主意」的形式参与选招。</li>
+    </ul>
+
+    <p>
+      这 5 个技能在图里的落点也不是随意的：<b>S4</b> 只碰自我（防守资源），
+      <b>S6</b> 同时评估 3 个攻击技能的命中，<b>S7</b> 在「打得到的」里面按优先级挑一个，
+      而 <b>特质</b> 在 S7 的第 ④ 位以「覆盖」的方式出现。也就是说：
+      防守在 S4 决策一次，进攻在 S6/S7 决策一次，两者被 S3 的威胁判定隔开——
+      先活下来，再谈输出。
+    </p>
+
+    <div class="insight">
+      <div class="t">解读 · 为什么 S2 单独占一列</div>
+      <ul>
+        <li>S2 是整棵树唯一的「纯函数」：输入可见信息，输出一份快照，不产生动作、不结束 tick。这使它天然可缓存、可单测、可离线回放。</li>
+        <li>把感知独立出来后，S3–S7 都不再直接读对手的内部状态，只读快照。这就是原图反复强调的「严格隔离」在结构上的落点。</li>
+        <li>代价是多一次数据拷贝；在 10 Hz 下可以忽略，但要注意别在 S3–S7 里偷偷回读对手对象，否则隔离就形同虚设。</li>
+      </ul>
+    </div>
+
+    <!-- ============================================================ -->
+    <h2 id="s04"><span class="num">04</span>逐阶段说明（S0–S7 全文）</h2>
+
+    <p>
+      以下八节，每节结构一致：<b>判定问题</b>（原图蓝框）→ <b>情况一</b>（原图红框）→
+      <b>细则</b>（原图灰框，逐字转录）→ <b>解读</b>（本稿分析）→ <b>黑板输出</b>（实现时这个节点写什么）。
+      引文中的「平A」「超杀」「听牌」等写法一律保留原样，不做统一。
+    </p>
+
+    <!-- ---------------- S0 ---------------- -->
+    <section class="stage">
+      <div class="stage-head">
+        <span class="no">STAGE S0</span>
+        <span class="stage-tag">门禁 · 只问自己</span>
+        <h3>刷新评估</h3>
+        <div class="q">姿态、眩晕、定身、前摇 正常吗？</div>
+      </div>
+      <div class="stage-body">
+
+        <div class="risk">
+          <span class="lbl">情况一 · 没通过</span>
+          <div class="row"><span class="k">动作</span><span>举盾且无威胁 → 解除姿态；调息 / 重装 / 眩晕 / 定身 / 前摇 → 等待</span></div>
+          <div class="back">↺ 下一 tick 从步骤 1 重来</div>
+        </div>
+
+        <div class="quote">
+          检查顺序（任一命中就走情况一）：<br />
+          · 举盾中：威胁很近才继续举，否则提前解除<br />
+          · 调息 / 重新装备中 → 等待<br />
+          · 眩晕 / 定身 → 等待<br />
+          · 前摇中 → 等待
+          <span class="src">—— 原图 S0 细则框</span>
+        </div>
+
+        <div class="insight">
+          <div class="t">解读</div>
+          <ul>
+            <li>这是全链唯一的「自我状态门禁」：它不问对手，只问自己能不能动。放在第一位，是因为任何后续决策都建立在「我能行动」上。</li>
+            <li>四个检查项按<b>解除成本</b>排序：举盾可提前收（几乎免费）→ 调息/重装是主动硬直（可等）→ 眩晕/定身是被动控制（只能等）→ 前摇是不可取消（最硬）。</li>
+            <li>「举盾中：威胁很近才继续举」这条容易被忽略：姿态不是免费的防御，它用移动与技能换减伤。AI 必须会<b>主动放弃姿态</b>，否则会举着盾被远程风筝。</li>
+            <li>这条规则需要读「威胁」——也就是 S3 的产出。但 S3 在 S0 之后。实现上要么让 S0 读<b>上一 tick 的威胁快照</b>，要么把 S3 的威胁计算提前到 S2（推荐后者，见 5.8 第 5 条）。</li>
+          </ul>
+        </div>
+
+        <div class="io">
+          <b>黑板输出</b>　<code>BusyReason</code>：<code>None / ShieldHold / Meditate / Reequip / Stunned / Rooted / Windup</code>；
+          以及 <code>ShouldDropShield</code>（布尔）与 <code>ThreatNear</code>（来自威胁快照）。
+        </div>
+
+        <div class="note">
+          <div class="t">工程对应</div>
+          姿态与硬直在工程里已经是现成的：<code>CharacterInstance.Combat.Stance</code>（<code>CombatStanceRuntime</code>）提供
+          <code>IsActive / CurrentId / Remaining / DisableBasicAttack / DisableAllSkills / Immobile</code>；
+          眩晕与定身看 <code>Combat.Status.IsStunned</code> 与 <code>Combat.Immobile</code>；
+          前摇/硬直剩余可以取 <code>Abilities.ComputeDerived().CastRemaining</code>。
+          举盾的 id 是 <code>CombatStances.ShieldWall</code>（<code>"spartan.shield_wall"</code>），
+          提前收势走 <code>AbilityCaster.Cast(AbilitySlot.Ego)</code> 的取消分支，不要直接改状态。
+        </div>
+
+      </div>
+    </section>
+
+    <!-- ---------------- S1 ---------------- -->
+    <section class="stage">
+      <div class="stage-head">
+        <span class="no">STAGE S1</span>
+        <span class="stage-tag">门禁 · 唯一的就地重试</span>
+        <h3>朝向决策</h3>
+        <div class="q">脸正对着对手吗？</div>
+      </div>
+      <div class="stage-body">
+
+        <div class="risk">
+          <span class="lbl">情况一 · 没正对</span>
+          <div class="row"><span class="k">动作</span><span>转身 <code>face</code>，面向对手</span></div>
+          <div class="back">↺ 回到步骤 2 再看一次</div>
+        </div>
+
+        <div class="quote">
+          朝向是这棵树算出来的，引擎不会偷偷替你转身。<br />
+          背对着对手，什么技能都打不到。
+          <span class="src">—— 原图 S1 细则框</span>
+        </div>
+
+        <div class="insight">
+          <div class="t">解读</div>
+          <ul>
+            <li>原图特意点明「引擎不会偷偷替你转身」：很多引擎会在攻击时自动朝向目标，这里明确禁止，把朝向变成<b>决策层的责任</b>。</li>
+            <li>为什么值得单独一列？因为朝向错误的代价是「技能空放 + 冷却照扣」，比不走位更亏。把它放在所有输出之前，是一次廉价的前置检查。</li>
+            <li>「回到步骤 2 再看一次」是全图唯一的<b>就地重试</b>。转身是瞬时、幂等的动作，同一 tick 内重判是合理的；但必须限次（建议 1 次），否则目标在正上方、左右翻转无法对准时会死循环。</li>
+            <li>实现时把「正对」定义为<b>朝向与目标方向的点积 ≥ 阈值</b>（横版地面锁定下就是左右符号一致），而不是「角度完全相等」。</li>
+          </ul>
+        </div>
+
+        <div class="io">
+          <b>黑板输出</b>　<code>FacingAligned</code>（布尔）；动作 <code>Face(dir)</code>。
+          重试预算 <code>facingRetry</code>：进入 S1 时清零，命中情况一后 +1，超过 1 次就强制 <code>Continue</code> 并交给后续节点。
+        </div>
+
+      </div>
+    </section>
+
+    <!-- ---------------- S2 ---------------- -->
+    <section class="stage">
+      <div class="stage-head">
+        <span class="no">STAGE S2</span>
+        <span class="stage-tag">纯计算 · 永远往下走</span>
+        <h3>感知与推算</h3>
+        <div class="q">看清对手，算出冷却、意图、技能组差距（纯计算，永远往下走）</div>
+      </div>
+      <div class="stage-body">
+
+        <div class="calc">
+          <div class="lbl">计算管线 · ①–⑨</div>
+          <ol>
+            <li>采集看得见的：起手名 / 前摇 / 位置 / 高度 / 弹道 / 区域 / 血量（<b>不读对方内部状态</b>）。</li>
+            <li>用起手名查公开技能表 → 知道这招的槽位（平A / 本我 / 自我 / 超杀）与冷却。</li>
+            <li>平A 起手还能反推对方角色 → 连带知道它的绑定特质（特质被动，看不到起手）。</li>
+            <li>把认出的槽位拼成对方 5 技能画像：未认出的槽位按公开池均值补齐。</li>
+            <li>技能组差距 = 我方 5 技能战力分 − 推算的对方 5 技能战力分，再乘置信度。</li>
+            <li>战力分来源（公开技能表）：平A = DPS + 射程｜本我 = 爆发 + 频率｜自我 = 回血 + 减伤 + 解控；超我 = 伤害 + 控制 + 增益｜特质 = 伤害层 / 回血 / 防御 / 移速 / 保命 / 眩晕。</li>
+            <li>估算剩余冷却：五档误差 <b>1.20 / 0.80 / 0.50 / 0.25 / 0.12 秒</b>，难度越高越准。</li>
+            <li>预判下一步：五档噪声 <b>0.80 / 0.60 / 0.35 / 0.20 / 0.10</b>。</li>
+            <li>强弱 = 血量差 + 我方技能就绪度 + 技能组差距 × 置信度 → <b>强势 / 均势 / 劣势</b>。</li>
+          </ol>
+        </div>
+
+        <div class="note">
+          <div class="t">黄框原文 · 技能池</div>
+          【一个角色 5 个技能】特质 ×1 + 平A ×1 + 本我 ×1 + 自我 ×1 + 超我 ×1。<br />
+          30 是 6 个角色的公开池：特质 + 平A 跟角色绑定；本我 / 自我 / 超我各从 6 个池抽 1 个，双方不重复。<br />
+          置信度 = 已认出槽位数 ÷ 5 × 信息利用率；认得越少，差距越收缩到 0，<b>绝不瞎判</b>。
+          <span class="src">—— 原图 S2 黄框</span>
+        </div>
+
+        <div class="quote">
+          算出的「感知快照」供步骤 4 / 5 / 6 / 7 使用。<br />
+          技能组差距参与强弱判定；冷却估算只用于安全窗口和预判，不拿来压上（实测会过度进攻）。<br />
+          严格隔离：不读对方 cd 字典、pending 意图、技能组对象；只用起手名 + 公开表 + 公开池分布。
+          <span class="src">—— 原图 S2 底部蓝框</span>
+        </div>
+
+        <div class="insight">
+          <div class="t">解读</div>
+          <ul>
+            <li>这是整张图最「工程化」的一段：它同时定义了<b>AI 能看什么</b>（起手名、位置、弹道、区域、血量）、<b>不能看什么</b>（对方冷却字典、待执行意图、技能组对象），以及<b>看得少时如何优雅地不确定</b>。</li>
+            <li>置信度是乘法门，不是加分项：认出 0 个槽位时差距 = 0，强弱只剩血量与就绪度。这防止 AI 在第一帧就凭池子均值判定「我更强」然后无脑压上。</li>
+            <li>「冷却估算只用于安全窗口和预判，不拿来压上」是一条<b>被实测修正过的教训</b>：原图直接写了「实测会过度进攻」。实现时如果发现 AI 总在对手冷却时冲上去换血，先查这一条。</li>
+            <li>信息防火墙必须<b>用类型系统强制</b>：S3–S7 只接受 <code>PerceptionSnapshot</code>，不持有对手的 <code>CharacterInstance</code>。否则「只差一次 debug 回读」，隔离就会烂掉。</li>
+            <li>第 ③ 步「平A 起手反推角色」是整个感知里信息量最大的一条：因为平A 与特质跟角色绑定，认出平A 等于同时拿到了对方 2/5 的画像，还能推出特质这个「看不到起手」的被动。</li>
+          </ul>
+        </div>
+
+        <div class="io">
+          <b>黑板输出</b>　<code>PerceptionSnapshot</code>：<code>KnownSlots[5]</code>、<code>Confidence</code>、
+          <code>SkillGap</code>、<code>Strength</code>、<code>CooldownEstimates[5]</code>、<code>IntentGuess</code>、
+          <code>Threats[]</code>、<code>RawObservation</code>（只读）。
+        </div>
+
+      </div>
+    </section>
+
+    <!-- ---------------- S3 ---------------- -->
+    <section class="stage">
+      <div class="stage-head">
+        <span class="no">STAGE S3</span>
+        <span class="stage-tag">输出 · 防守</span>
+        <h3>威胁规避</h3>
+        <div class="q">对方抬手 / 弹道飞来 / 脚下有荆棘吗？</div>
+      </div>
+      <div class="stage-body">
+
+        <div class="risk">
+          <span class="lbl">情况一 · 有危险</span>
+          <div class="row"><span class="k">动作</span><span>按招式形状选躲法 → 立刻输出动作</span></div>
+          <div class="back">↺ 先回到步骤 1 再重新走一遍</div>
+        </div>
+
+        <div class="quote">
+          按招式形状选躲法：<br />
+          · 近身矩形 / 冲刺 → 闪避后退（没冷却就后退）<br />
+          · 直线 / 散弹弹道 → 起跳越过（来不及才闪避）<br />
+          · 延迟锁定 → 闪避离开锚点<br />
+          · 领域 → 水平退出　· 荆棘地形 → 跳过<br />
+          还有预判：猜到对方要出手且快打到了，就提前躲。<br /><br />
+          ★ 闪避是有方向的主动位移，不是逃生专用：<br />
+          &nbsp;&nbsp;&nbsp;&nbsp;forward = 贴近接敌（由步骤 6 调用，见那里的「拉近」分支）<br />
+          &nbsp;&nbsp;&nbsp;&nbsp;back = 脱离（躲近战 / 冲刺）　left/right = 避开锚点<br />
+          ★ 闪避不是机械必定触发：必须先有起手、在途弹道、脚下领域或预判威胁才交；
+          没有威胁时交闪避等于白扣 0.5 秒冷却，这条由 <b>dodge_discipline</b> 把关。<br />
+          ★ 闪避的免伤靠的是这 1 格位移，不是无敌帧：近战横斩射程 2.0，站 1.5 格时一闪就到 2.5 格，
+          直接出射程打空；0.1 秒无敌帧（1 个 tick）只是添头，作用是闪避动作本身不被控制打断。
+          实测同一局：位移规避 7 次、无敌帧只吃到 2 次，差 3.5 倍。<br />
+          ★ 但位移不是万能的：水平弹道沿 x 轴飞，横向闪避躲不掉，必须起跳（改高度）。<br />
+          ★ 对照实验（120 局同种子换位，唯一变量是 S3 开不开）：完整树 <b>59.2%</b>，
+          两条对称基线都正好 <b>50.0%</b>。防御节点的价值是真的，但没到 70% 那种夸张程度。
+          <span class="src">—— 原图 S3 细则框</span>
+        </div>
+
+        <table>
+          <thead><tr><th style="width:210px">来袭形状</th><th>躲法</th><th style="width:150px">为什么</th></tr></thead>
+          <tbody>
+            <tr><td>近身矩形 / 冲刺</td><td>闪避后退；没冷却就普通后退</td><td>拉开 1 格即出射程</td></tr>
+            <tr><td>直线 / 散弹弹道</td><td>起跳越过；来不及才闪避</td><td>改高度比改水平更有效</td></tr>
+            <tr><td>延迟锁定</td><td>闪避离开锚点</td><td>落点已定，离开即可</td></tr>
+            <tr><td>领域</td><td>水平退出</td><td>领域不跟随</td></tr>
+            <tr><td>荆棘地形</td><td>跳过</td><td>地形伤害在地面层</td></tr>
+            <tr><td>预判（起手 + 距离）</td><td>提前躲</td><td>用意图噪声换反应时间</td></tr>
+          </tbody>
+        </table>
+
+        <div class="insight">
+          <div class="t">解读</div>
+          <ul>
+            <li>闪避是这张图的<b>核心动词</b>：它是唯一能同时改变位置与判定结果的动作。整棵树有 1/3 的设计重量压在这一格上。</li>
+            <li>「形状 → 躲法」是查表，不是推理。这很重要：它把「怎么躲」从搜索问题降成了 O(1) 的规则匹配，10 Hz 下才跑得动。</li>
+            <li><b>dodge_discipline</b> 是最有价值的一条：没有威胁不许交闪避。否则 AI 会把闪避当位移用，0.5 秒冷却全浪费，真该躲时反而没有。</li>
+            <li>位移 7 次 vs 无敌帧 2 次，说明「强」来自<b>距离</b>而不是「帧」。给闪避加长无敌会掩盖真正的问题（射程/高度判定），调平衡时不要走这条捷径。</li>
+            <li>预判分支与 S6 的命中预判是镜像：S3 猜「对方要打我」，S6 判「我能打到他」。两者共用 S2 的意图噪声与冷却估算，但方向相反。</li>
+            <li>「先回到步骤 1 再重新走一遍」这句话暗示同一 tick 可以继续走；本稿建议仍然结束 tick（见 5.8 第 1 条），避免一 tick 两动作。</li>
+          </ul>
+        </div>
+
+        <div class="io">
+          <b>黑板输出</b>　<code>ThreatTable</code>（按到达时间排序）、<code>ChosenEvasion</code>：
+          <code>None / DodgeBack / DodgeSide / DodgeForward / Jump / WalkOut</code>；动作 <code>Dodge(dir) / Jump() / Move(x)</code>。
+        </div>
+
+      </div>
+    </section>
+
+    <!-- ---------------- S4 ---------------- -->
+    <section class="stage">
+      <div class="stage-head">
+        <span class="no">STAGE S4</span>
+        <span class="stage-tag">输出 · 资源</span>
+        <h3>自我时机</h3>
+        <div class="q">血少而且安全，值得用我那 1 个自我技能吗？</div>
+      </div>
+      <div class="stage-body">
+
+        <div class="risk">
+          <span class="lbl">情况一 · 血少且安全</span>
+          <div class="row"><span class="k">动作</span><span>放出自己带的那个自我技能 → 回血 / 加防</span></div>
+          <div class="back">↺ 回到步骤 1</div>
+        </div>
+
+        <div class="quote">
+          每个角色只带 1 个自我技能（6 个公开池里抽 1 个），判的是<b>自己带的那个</b>。<br />
+          先判安全窗口：对方没抬手、弹道不在途、大招没转好、距离够。<br />
+          再判值不值：血量缺口 ≥ 治疗量六成，或身上有负面。<br />
+          6 种自我各自规则：<br />
+          敛息 清负面+回10｜紧急排气 停0.5秒回15｜绝对防御 挡正面90%｜自然恩赐 停0.3秒回12｜回溯 还原3秒前血量｜沉眠调息 调息2秒拿护盾
+          <span class="src">—— 原图 S4 细则框</span>
+        </div>
+
+        <table>
+          <thead><tr><th style="width:150px">自我技能</th><th>效果</th><th style="width:170px">代价 / 约束</th></tr></thead>
+          <tbody>
+            <tr><td>敛息</td><td>清负面 + 回 10</td><td>瞬时，无硬直</td></tr>
+            <tr><td>紧急排气</td><td>停 0.5 秒，回 15</td><td>0.5 秒硬直</td></tr>
+            <tr><td>绝对防御</td><td>挡正面 90%</td><td>只挡正面，需先转身</td></tr>
+            <tr><td>自然恩赐</td><td>停 0.3 秒，回 12</td><td>0.3 秒硬直</td></tr>
+            <tr><td>回溯</td><td>还原 3 秒前血量</td><td>依赖时间快照</td></tr>
+            <tr><td>沉眠调息</td><td>调息 2 秒，拿护盾</td><td>长硬直，需绝对安全</td></tr>
+          </tbody>
+        </table>
+
+        <div class="insight">
+          <div class="t">解读</div>
+          <ul>
+            <li>自我技能是<b>资源</b>，不是反应。它判两件事：现在安全吗？现在值吗？两个问题都过才放。</li>
+            <li>四个安全条件（没抬手 / 弹道不在途 / 大招没好 / 距离够）本质上是在复用 S3 的威胁表。所以 S4 不应该自己再写一套威胁判定，否则两处标准会漂移。</li>
+            <li>「血量缺口 ≥ 治疗量六成」是阈值型启发式：避免满血喝药（浪费），也避免丝血才喝（被一发带走）。六成这个系数值得做成配置。</li>
+            <li>六种自我的形态差异极大（清负面 / 回血 / 挡正面 / 时间回滚 / 护盾），必须<b>按技能 id 分派</b>，不能按槽位统一处理。工程的 <code>AbilityDefinition</code> 已经把这些拆成 <code>HealAmount / ShieldAmount / DamageReductionBonus / Cleanse</code> 等字段，可以直接映射。</li>
+          </ul>
+        </div>
+
+        <div class="io">
+          <b>黑板输出</b>　<code>SelfSkillAvailable</code>、<code>SafeWindow</code>、<code>HealthGapRatio</code>、
+          <code>HasDebuff</code>；动作 <code>Cast(AbilitySlot.Ego)</code>。
+        </div>
+
+      </div>
+    </section>
+
+    <!-- ---------------- S5 ---------------- -->
+    <section class="stage">
+      <div class="stage-head">
+        <span class="no">STAGE S5</span>
+        <span class="stage-tag">输出 · 空间</span>
+        <h3>走位管理</h3>
+        <div class="q">距离和高度合适吗？</div>
+      </div>
+      <div class="stage-body">
+
+        <div class="risk">
+          <span class="lbl">情况一 · 需要调整</span>
+          <div class="row"><span class="k">动作</span><span>劣势 → 主动拉开；强势 → 主动找人；太高 → 等落地</span></div>
+          <div class="back">↺ 回到步骤 1</div>
+        </div>
+
+        <div class="quote">
+          · 对手在天上 → 等落地<br />
+          · 明显打不过 → 主动拉开（这是策略，不是偷懒）<br />
+          · 我占优但够不着 → 主动走近找人（绝不站着等）<br />
+          · 太远 → 走近；太近且我偏远程 → 拉开<br /><br />
+          ★ 差一点够不到（距离在射程上限 +1.5 格内）且闪避好了 →
+          直接用 forward 闪避拉近 1 格，抢在对方反应前进入射程。<br />
+          用不用由按敌激进度基因决定：激进树舍得拿闪避换贴身，稳健树留着躲。<br />
+          ★ 所以闪避在这个树里有两个用途，不是一个：步骤 4 用来躲（back / 左右），步骤 6 用来贴脸（forward）。
+          <span class="src">—— 原图 S5 细则框</span>
+        </div>
+
+        <div class="insight">
+          <div class="t">解读</div>
+          <ul>
+            <li>走位是<b>策略层</b>，不是寻路层：它输出的是意图（拉开 / 找人 / 等落地），具体路径交给运动体。这样 AI 不需要自带导航。</li>
+            <li>「强势主动找人」= 把优势转化为接触；「劣势主动拉开」= 把劣势转化为时间。两者都是<b>用空间换胜率</b>，不是保守或激进的情绪。</li>
+            <li>forward 闪避贴脸是「抢帧」技巧：距离在射程上限 +1.5 格内时，1 格位移就能把「够不到」变成「够得到」，比走过去快一个身位，而且带 1 tick 无敌防打断。</li>
+            <li>它和 S3 争同一个闪避冷却，所以用 <b>aggressiveness</b> 基因裁定。这是整棵树里唯一的「性格参数」——同一套规则，改一个系数就得到激进/稳健两种 AI。</li>
+            <li>「对手在天上 → 等落地」是一条时间策略：不追空，因为大多数技能的高度容差打不到空中目标，追只会浪费冷却。</li>
+          </ul>
+        </div>
+
+        <div class="io">
+          <b>黑板输出</b>　<code>SpacingIntent</code>：<code>Hold / Close / Retreat / WaitLanding / DodgeIn</code>；
+          动作 <code>Move(±1)</code>、<code>Dodge(forward/back)</code>、<code>Wait</code>。
+        </div>
+
+      </div>
+    </section>
+
+    <!-- ---------------- S6 ---------------- -->
+    <section class="stage">
+      <div class="stage-head">
+        <span class="no">STAGE S6</span>
+        <span class="stage-tag">输出 · 几何</span>
+        <h3>命中预判</h3>
+        <div class="q">我带的 3 个攻击技能（平A / 本我 / 超我各 1）里，现在有真能打中的吗？</div>
+      </div>
+      <div class="stage-body">
+
+        <div class="risk">
+          <span class="lbl">情况一 · 一个都打不中</span>
+          <div class="row"><span class="k">动作</span><span>强势 → 前压找人；劣势 → 后退避战；否则位移接敌 / 等冷却</span></div>
+          <div class="back">↺ 回到步骤 1</div>
+        </div>
+
+        <div class="quote">
+          只对「自己实际携带的 3 个攻击技能」逐个判现在能否命中；<br />
+          全局 30 技能池是 6 个角色的总和，不是我这 3 个。<br /><br />
+          按形状判：矩形够到且高度对齐｜直线够到且高度差 ≤0.6｜散弹命中弹片 ≥1｜
+          冲刺够到 +0.5｜领域在半径内｜荆棘够到｜锚定够到且对齐<br />
+          自身增益（高性能模式）：血量健康且对方进入 6.5 格<br />
+          排除：飞刃没回来不能再放、姿态中不能放本我/超我、CD 没好、边缘落空。<br /><br />
+          3 个攻击技能逐形状完整适配：<br />
+          <b>平A 6 种</b>：近战横斩 ≤2 且高差 ≤1｜蒸汽铳 ≤5 且中弹 ≥2｜长矛突刺 ≤2 且高差 ≤0.5｜
+          游侠短弓 ≤8 且高差 ≤0.6｜时钟飞刃 ≤5 且已回归｜出拳 ≤1 贴脸。<br />
+          <b>本我 6 种</b>：突进斩 ≤3｜高压喷射 ≤4｜战阵横扫 ≤2｜破甲重箭 ≤8｜催龄 ≤2｜崩进冲撞 2–5。<br />
+          <b>超我 6 种</b>：剑域 ≤2.5｜高性能 ≤6 且健康｜狂战 2–射程且对方残血｜缚地荆棘 ≤4｜慢摆 ≤5｜虚手锚定 ≤4。
+          <span class="src">—— 原图 S6 细则框</span>
+        </div>
+
+        <table>
+          <thead><tr><th style="width:120px">形状</th><th>命中判据</th><th style="width:150px">常见误判</th></tr></thead>
+          <tbody>
+            <tr><td>矩形</td><td>够到射程 + 高度对齐</td><td>只看水平距离，忽略高差</td></tr>
+            <tr><td>直线</td><td>够到 + 高度差 ≤ 0.6</td><td>把弹道当瞬时命中</td></tr>
+            <tr><td>散弹</td><td>命中弹片 ≥ 1（部分技能要求 ≥2）</td><td>按单发伤害估收益</td></tr>
+            <tr><td>冲刺</td><td>够到 + 0.5 格容差</td><td>忽略冲刺落点会越位</td></tr>
+            <tr><td>领域</td><td>目标在半径内</td><td>忽略领域需要提前布置</td></tr>
+            <tr><td>荆棘 / 锚定</td><td>够到；锚定还要求对齐</td><td>忽略地形与锚点状态</td></tr>
+          </tbody>
+        </table>
+
+        <div class="insight">
+          <div class="t">解读</div>
+          <ul>
+            <li>这里的「能打中」是<b>几何判定 + 状态排除</b>，不是「想不想打」。它回答的是物理上可能的集合。</li>
+            <li>三个攻击技能逐个判，因为它们的形状 / 射程 / 高度容差完全不同。用统一射程会同时高估近战与低估远程。</li>
+            <li>排除项里最要紧的是「飞刃没回来」与「姿态中不能放本我/超我」——这两条是<b>状态机约束</b>，几何再对也不能放。</li>
+            <li>情况一（一个都打不中）的输出其实是 reposition：强势前压、劣势后退、否则等冷却。它把「打不到」翻译成「改变距离」，而不是站着发呆。</li>
+            <li>「全局 30 池 ≠ 我的 3 个」是很多实现会犯的错：拿全池最高伤害算期望，结果 AI 一直等一个自己根本没有的技能。</li>
+          </ul>
+        </div>
+
+        <div class="io">
+          <b>黑板输出</b>　<code>Candidates[3]</code>：每个候选带 <code>Slot</code>、<code>Hit</code>、<code>Rule</code>、
+          <code>RangeMargin</code>、<code>HeightMargin</code>、<code>Ready</code>；动作 <code>Move</code> / <code>Wait</code>。
+        </div>
+
+      </div>
+    </section>
+
+    <!-- ---------------- S7 ---------------- -->
+    <section class="stage">
+      <div class="stage-head">
+        <span class="no">STAGE S7</span>
+        <span class="stage-tag">输出 · 决策终点</span>
+        <h3>技能选择执行</h3>
+        <div class="q">从打得到的（最多 3 个攻击技能 + 1 特质）里挑一个出手</div>
+      </div>
+      <div class="stage-body">
+
+        <div class="risk">
+          <span class="lbl">情况一 · 挑中了</span>
+          <div class="row"><span class="k">动作</span><span>放出技能 <code>attack</code> → 本 tick 到此结束</span></div>
+          <div class="back">↺ 回到步骤 1：下一 tick 重新感知、重新判威胁<br />（不回到步骤 7 —— 回到 7 就永远不再躲了）</div>
+        </div>
+        <div class="risk" style="background:#fbf7f6">
+          <span class="lbl" style="color:#7d6a66">情况二 · 挑不中</span>
+          <div class="row"><span class="k" style="color:#7d6a66">动作</span><span>等 0.1 秒</span></div>
+          <div class="back">↺ 回到步骤 1</div>
+        </div>
+
+        <div class="quote">
+          按优先级逐个挑（只从我带的技能里挑，挑不到就等）：<br />
+          ① 超我（我带的 1 个）：看它的收益窗口<br />
+          ② 本我（我带的 1 个）：命中且 CD 好<br />
+          ③ 平A（我带的 1 个）：按形状适配条件<br />
+          ④ 我带的 1 条特质改主意（真的换技能，不是写日志）：<br />
+          &nbsp;&nbsp;&nbsp;&nbsp;剑意满→剑域｜过载损耗蓄势→贴脸平A｜斯巴达韧性半血→稳平A｜
+          精灵之目满→重箭｜逆时CD好→敢换血｜力量2层→眩晕平A<br />
+          耐心：超我想等后摇就先等；冷静补丁让对方抬手时也不手抖。<br /><br />
+          ★ 前摇硬直：技能按下后有 0.1–0.5 秒不可取消，这段时间躲不了。<br />
+          所以「放不放」必须在步骤 7 之前就用步骤 3 的威胁表算清，不能先放出去再指望下一步躲开。
+          这是唯一的不可逆窗口。
+          <span class="src">—— 原图 S7 细则框</span>
+        </div>
+
+        <h4>特质「改主意」的六条规则</h4>
+        <table>
+          <thead><tr><th style="width:180px">触发条件</th><th>被换成的技能</th><th>设计意图</th></tr></thead>
+          <tbody>
+            <tr><td>剑意满</td><td>剑域</td><td>叠满资源后切大招，兑现层数</td></tr>
+            <tr><td>过载损耗蓄势</td><td>贴脸平A</td><td>用移动换输出窗口</td></tr>
+            <tr><td>斯巴达韧性半血</td><td>稳平A</td><td>半血后降低冒险度</td></tr>
+            <tr><td>精灵之目满</td><td>重箭</td><td>层数满时改用高价值箭</td></tr>
+            <tr><td>逆时 CD 好</td><td>敢换血</td><td>有保命底牌才允许对拼</td></tr>
+            <tr><td>力量 2 层</td><td>眩晕平A</td><td>用控制窗口换命中</td></tr>
+          </tbody>
+        </table>
+
+        <div class="insight">
+          <div class="t">解读</div>
+          <ul>
+            <li>优先级是<b>收益确定性</b>排序：超我（窗口最大、收益最高）→ 本我（命中且 CD 好）→ 平A（形状适配）。不是按伤害排序，而是按「这一下有多确定能兑现」排序。</li>
+            <li>特质在第 ④ 位，但它<b>不是第四个候选</b>，而是「覆盖前三个」的规则：六条都在说「换成另一个技能」。正确实现是 override（在候选生成阶段替换），不是把它塞进候选列表末尾。</li>
+            <li>「挑中后回 S0，不回 S7」是全图最重要的一条防退化规则：否则 AI 放完技能就再也不躲了，整棵防御链形同虚设。</li>
+            <li>「耐心 / 冷静补丁」是两个人格化修正：耐心让超我肯等后摇，冷静让 AI 在对方抬手时也不手抖。它们不改规则，只改阈值，适合做成 profile 字段。</li>
+            <li><b>前摇 commit check</b> 是 S6 与 S7 的交界：S6 判「打得到」，S7 还要判「放得安全」。两者都过才出手——这就是 5.6 说的不可逆窗口。</li>
+          </ul>
+        </div>
+
+        <div class="io">
+          <b>黑板输出</b>　<code>ChosenSlot</code>、<code>ChosenReason</code>、<code>CommitCost</code>；
+          动作 <code>Cast(slot)</code> / <code>Wait(0.1)</code>。
+        </div>
+
+      </div>
+    </section>
+
+    <!-- ============================================================ -->
+    <h2 id="s05"><span class="num">05</span>设计特征、证据与待拍板问题</h2>
+
+    <h3>5.1 结构判断：守卫链，而不是经典行为树</h3>
+    <table>
+      <thead><tr><th style="width:170px">维度</th><th>经典 Behavior Tree</th><th>本图的做法</th></tr></thead>
+      <tbody>
+        <tr><td>控制流</td><td>Selector / Sequence 组合，可回溯</td><td>固定顺序，命中即返回，无回溯</td></tr>
+        <tr><td>记忆</td><td>黑板 + 节点状态（Running）</td><td>每 tick 从 S0 重来，无 Running</td></tr>
+        <tr><td>优先级</td><td>由树结构隐式表达</td><td>由<b>列序</b>显式表达</td></tr>
+        <tr><td>调试</td><td>需要可视化树与黑板</td><td>一行决策日志：tick、节点、原因、动作</td></tr>
+        <tr><td>扩展</td><td>可插子树、可并行</td><td>插入会改变下游可达性，需谨慎</td></tr>
+        <tr><td>确定性</td><td>依赖遍历顺序与黑板时序</td><td>同输入同输出，易回放</td></tr>
+      </tbody>
+    </table>
+    <p>
+      结论：用「责任链 + 守卫子句」实现，比用 BT 框架更贴近原图，也更容易满足 10 Hz 的预算与可解释性要求。
+      如果团队已经有 BT 框架，也可以用一条 <code>Sequence</code> 串起八个条件节点来模拟，但会多出
+      「节点返回 Running 后下一 tick 从哪继续」的语义问题——而本图明确要求每 tick 从 S0 重来。
+    </p>
+
+    <h3>5.2 「情况一」就是早退</h3>
+    <p>
+      八个节点里有七个的「情况一」都是「执行一个动作，然后回起点」。把它翻译成代码就是一条 guard clause：
+    </p>
+    <div class="code-wrap">
+      <div class="code-t"><span class="c">// 每个节点的形状都一样：先判，命中就返回 Handled</span></div>
+<pre class="code"><span class="k">public</span> StageResult Evaluate(AIContext ctx)
+{
+    <span class="k">if</span> (!CanAct(ctx)) <span class="k">return</span> StageResult.Continue;   <span class="c">// 未命中 → 往下一列</span>
+
+    <span class="k">return</span> StageResult.Handled(                        <span class="c">// 命中 → 接管本 tick</span>
+        AIAction.Wait(<span class="s">"stunned"</span>),
+        <span class="s">"S0: 眩晕中，等待"</span>);
+}</pre>
+    </div>
+    <p>
+      这种写法有个直接好处：<b>节点的顺序就是优先级的唯一来源</b>，没有隐藏的评分或权重。
+      排查「AI 为什么不躲」时，只需要看日志里 S0–S3 各自返回了什么。
+    </p>
+
+    <h3>5.3 感知快照与信息防火墙</h3>
+    <p>
+      S2 的蓝框把「能看什么」写死了。这在实现上不是建议，而是<b>架构约束</b>：
+    </p>
+    <ul>
+      <li><b>输入侧</b>：只允许 <code>Observation</code>——起手名、前摇、位置、高度、弹道、区域、血量。这些全是「站在对面能看见」的量。</li>
+      <li><b>禁止侧</b>：对手的冷却字典、待执行意图、技能组对象。这些在工程里都能拿到（<code>AbilityRuntime.GetCooldownRemaining</code> 是 public），所以必须靠类型隔离，而不是靠自觉。</li>
+      <li><b>补齐侧</b>：未认出的槽位用公开池均值填，再乘置信度收缩。这让「信息不足」变成一个可计算的量，而不是拍脑袋。</li>
+    </ul>
+    <p>
+      一个实用的检查：如果 S3–S7 的构造函数里出现了 <code>CharacterInstance enemy</code>，隔离就已经破了。
+      正确做法是只传 <code>PerceptionSnapshot</code>，需要目标 id 时传 <code>int</code>。
+    </p>
+
+    <h3>5.4 难度 = 感知误差，不是数值作弊</h3>
+    <p>
+      原图没有给「简单/普通/困难」三档不同的血量或伤害，而是给了两组五档误差。这是很克制的设计：
+      同一套推理，只改「看得准不准」，难度就出来了。
+    </p>
+    <table>
+      <thead><tr><th style="width:120px">档位</th><th>剩余冷却误差（秒）</th><th>意图噪声</th><th>观感</th></tr></thead>
+      <tbody>
+        <tr><td>1（最易）</td><td>1.20</td><td>0.80</td><td>经常误判，躲早或躲晚</td></tr>
+        <tr><td>2</td><td>0.80</td><td>0.60</td><td>能躲开明显的招</td></tr>
+        <tr><td>3</td><td>0.50</td><td>0.35</td><td>会预判，但会失手</td></tr>
+        <tr><td>4</td><td>0.25</td><td>0.20</td><td>很少被同一招打中两次</td></tr>
+        <tr><td>5（最难）</td><td>0.12</td><td>0.10</td><td>接近「读帧」</td></tr>
+      </tbody>
+    </table>
+    <p>
+      注意 0.12 秒只比一个 tick（0.1 秒）多一点。这意味着最高难度的误差已经接近采样精度，
+      再往下调没有意义——误差会被 tick 量化掉。反过来，1.20 秒的误差跨了 12 个 tick，
+      足以让 AI 在对方技能已经打完后才「反应」。
+    </p>
+
+    <h3>5.5 闪避的两个用途</h3>
+    <table>
+      <thead><tr><th style="width:100px">位置</th><th>方向</th><th>目的</th><th style="width:150px">触发条件</th></tr></thead>
+      <tbody>
+        <tr><td>S3 威胁规避</td><td>back / left / right</td><td>离开判定区域</td><td>有起手、在途弹道、脚下领域或预判威胁</td></tr>
+        <tr><td>S5 走位管理</td><td>forward</td><td>抢进射程，把「够不到」变「够得到」</td><td>距离在射程上限 +1.5 格内，且闪避就绪</td></tr>
+      </tbody>
+    </table>
+    <p>
+      两者争同一个冷却，所以需要 <b>aggressiveness</b> 裁定：激进树舍得用闪避换贴身，稳健树留着躲。
+      这条参数是整棵树里唯一影响「性格」的旋钮，也最容易调出问题——建议做成两个独立权重
+      （<code>dodgeForDefense</code> / <code>dodgeForGapClose</code>），而不是一个总开关。
+    </p>
+
+    <h3>5.6 唯一的不可逆窗口</h3>
+    <p>
+      前摇 0.1–0.5 秒不可取消，这是整棵树上唯一「做了就不能反悔」的动作。它带来一个反直觉的结论：
+    </p>
+    <div class="note">
+      <div class="t">「放不放」不是 S7 的问题，是 S6 的问题</div>
+      S7 只负责「挑哪个」。至于「现在能不能放」，必须在 S6 阶段就用 S3 的威胁表做一次<b>前摇预演</b>：
+      如果在这 0.1–0.5 秒内会挨到一次超过阈值的伤害，这个技能就不能进候选。
+      否则会出现「放了技能，眼睁睁看着对方的弹道飞过来」——而且这不是 bug，是设计上的必然。
+    </div>
+    <p>
+      实现上，commit check 就是拿 <code>WindupSeconds + ImmobileSeconds</code> 当窗口，遍历威胁表：
+      有任何一个威胁的 <code>timeToHit ≤ window</code> 且伤害超过阈值，就否决。这个检查很便宜，
+      只需要在候选生成后做一次，不需要每帧跑。
+    </p>
+
+    <h3>5.7 证据与它的统计边界</h3>
+    <p>
+      原图给了两组实测数字，值得单独说明它们的可信度：
+    </p>
+    <ul>
+      <li><b>120 局对照</b>：完整树 59.2%，两条对称基线 50.0%，唯一变量是 S3 开不开。方向是可信的——防御节点确实提升了胜率。</li>
+      <li><b>但 59.2% 不等于「强 9.2 个百分点」的稳定结论</b>。按二项分布粗算，n=120、p≈0.59 时标准误约 4.5 个百分点，
+        95% 置信区间大约是 <b>50.4% ～ 68.0%</b>，单尾 p 约 0.02。也就是说：效应大概率是真的，但样本量刚够「边缘显著」，
+        不足以支撑「70%」这类更强的说法。原图自己也写了「没到 70% 那种夸张程度」。</li>
+      <li><b>位移 7 次 vs 无敌帧 2 次</b>：这是同一局的机制归因，不是胜率证据。它说明「免伤主要来自出射程，而不是无敌帧」，
+        对调参有指导意义，但不能拿来证明「无敌帧没用」。</li>
+    </ul>
+    <p>
+      如果要把这套 AI 的强度写成验收指标，建议写成「对固定基线的胜率区间」而不是单点数字，
+      并且把种子、地图、角色组合一起固定。否则 120 局的波动会被误读成设计改进。
+    </p>
+
+    <h3>5.8 待拍板的八个问题</h3>
+    <p>以下是原图内部不一致、或原图没写清、但实现前必须定下来的点。每条都给了建议值，方便直接拍板。</p>
+    <table>
+      <thead><tr><th style="width:40px">#</th><th style="width:230px">问题</th><th>冲突 / 空白</th><th style="width:250px">建议</th></tr></thead>
+      <tbody>
+        <tr><td>1</td><td>S3 命中后是否结束 tick</td><td>顶部说「本 tick 结束」，S3 箭头说「再重新走一遍」</td><td>结束 tick。一 tick 两动作会破坏时间预算与无敌帧语义。</td></tr>
+        <tr><td>2</td><td>S1 就地重试上限</td><td>原文「再看一次」没有次数</td><td>限 1 次；仍不正对就 Continue，交给后续节点。</td></tr>
+        <tr><td>3</td><td>S6 与 S7 的「等冷却」重叠</td><td>两处都能输出等待</td><td>S6 只判「有无可命中技能」并给 reposition；S7 只做选择与等待。</td></tr>
+        <tr><td>4</td><td>特质 override 的位置</td><td>写作第 ④ 位，语义却是覆盖</td><td>在候选生成阶段先应用 override，再进优先级循环。</td></tr>
+        <tr><td>5</td><td>举盾解除归谁</td><td>S0 要判「威胁很近」，但威胁表在 S3</td><td>把威胁计算提前到 S2，S0 读快照；或 S0 读上一 tick 的威胁表。</td></tr>
+        <tr><td>6</td><td>荆棘地形</td><td>S3 说跳过、S6 说够到，工程 M3 未实现 3×1 地形</td><td>先补地形查询接口，AI 侧只依赖「脚下是否有荆棘」布尔值。</td></tr>
+        <tr><td>7</td><td>「超我收益窗口」未定义</td><td>只说「看它的收益窗口」</td><td>定义为：可命中目标 ≥1 且预期伤害 ≥ 阈值 且 commit check 通过。</td></tr>
+        <tr><td>8</td><td>误差档如何随时间演化</td><td>五档误差是常数还是抖动</td><td>建议「初始估计偏差 + 每 tick 小幅抖动」，避免误差恒定导致可预测。</td></tr>
+      </tbody>
+    </table>
+
+    <!-- ============================================================ -->
+    <h2 id="s06"><span class="num">06</span>落地框架：把链写成代码</h2>
+
+    <p>
+      这一节给出可执行的框架，目标不是「实现得像图」，而是「实现出来之后，改一条规则不用改十处」。
+      核心取舍是：<b>用一条显式数组表达优先级</b>，每个节点只依赖一份感知快照，动作统一由一个执行器落地。
+    </p>
+
+    <h3>6.1 分层</h3>
+    <div class="flow" style="gap:10px">
+      <span class="node"><b>AIBrain</b>节拍 · 主链</span><span class="arw">→</span>
+      <span class="node calc"><b>Stages</b>S0–S7</span><span class="arw">→</span>
+      <span class="node"><b>StageResult</b>Continue / Handled</span><span class="arw">→</span>
+      <span class="node out"><b>AIActuator</b>落地为输入</span>
+    </div>
+    <ul>
+      <li><b>AIBrain</b>：一个 MonoBehaviour，负责 0.1 秒节拍、持有节点数组、写决策日志。它不知道任何具体规则。</li>
+      <li><b>IAIStage</b>：一个节点只回答「这个 tick 我要不要接管」。它读 <code>AIContext</code>，写 <code>StageResult</code>。</li>
+      <li><b>Perception</b>：S2 的实现，输入可见信息，输出 <code>PerceptionSnapshot</code>。它是唯一能接触「对手原始数据」的地方。</li>
+      <li><b>AIActuator</b>：把 <code>AIAction</code> 翻译成 <code>CombatBody</code> / <code>AbilityCaster</code> 的调用。它是唯一会产生副作用的地方。</li>
+    </ul>
+    <p>
+      这四层的好处是：节点可以脱离 Unity 单测（纯 C#），执行器可以替换（真人对战 / 回放 / 批量模拟），
+      感知可以单独做「信息隔离」的代码审查。
+    </p>
+
+    <h3>6.2 运行模型</h3>
+    <table>
+      <thead><tr><th style="width:150px">约束</th><th>做法</th><th style="width:230px">理由</th></tr></thead>
+      <tbody>
+        <tr><td>固定 10 Hz</td><td>累加 <code>Time.deltaTime</code>，满 0.1 秒跑一次</td><td>与原图节拍一致，决策可复现</td></tr>
+        <tr><td>不追帧</td><td>剩余时间上限压到 1 个 tick</td><td>卡顿后连跑多次会让 AI「一秒放三个技能」</td></tr>
+        <tr><td>单动作</td><td>首个 Handled 立即 return</td><td>保证一 tick 一动作</td></tr>
+        <tr><td>无协程</td><td>不用 <code>yield</code> 表达「等前摇」</td><td>前摇是引擎状态，不是 AI 状态；AI 每 tick 重读即可</td></tr>
+        <tr><td>预算</td><td>单 tick ≤ 0.2 ms（10 Hz 下占 0.2% 帧时间）</td><td>给渲染与物理留余量</td></tr>
+        <tr><td>可暂停</td><td><code>SetEnabled(false)</code> 时完全不 tick</td><td>非当前 1v1 场次的 AI 不应空转</td></tr>
+      </tbody>
+    </table>
+
+    <h3>6.3 对象模型</h3>
+    <div class="code-wrap">
+      <div class="code-t">Core/AIStage.cs —— 节点契约</div>
+<pre class="code"><span class="k">public</span> <span class="k">enum</span> StageVerdict { Continue, Handled, Retry }
+
+<span class="k">public</span> <span class="k">readonly</span> <span class="k">struct</span> StageResult
+{
+    <span class="k">public</span> <span class="k">readonly</span> StageVerdict Verdict;
+    <span class="k">public</span> <span class="k">readonly</span> AIAction Action;
+    <span class="k">public</span> <span class="k">readonly</span> <span class="k">string</span> Reason;
+
+    StageResult(StageVerdict v, AIAction a, <span class="k">string</span> why)
+    { Verdict = v; Action = a; Reason = why; }
+
+    <span class="k">public</span> <span class="k">static</span> StageResult Continue(<span class="k">string</span> why)
+        =&gt; <span class="k">new</span> StageResult(StageVerdict.Continue, <span class="k">default</span>, why);
+
+    <span class="k">public</span> <span class="k">static</span> StageResult Handled(AIAction a, <span class="k">string</span> why)
+        =&gt; <span class="k">new</span> StageResult(StageVerdict.Handled, a, why);
+
+    <span class="k">public</span> <span class="k">static</span> StageResult Retry(<span class="k">string</span> why)
+        =&gt; <span class="k">new</span> StageResult(StageVerdict.Retry, <span class="k">default</span>, why);
+}
+
+<span class="k">public</span> <span class="k">interface</span> IAIStage
+{
+    <span class="k">string</span> Id { <span class="k">get</span>; }                  <span class="c">// "S0" … "S7"</span>
+    StageResult Evaluate(AIContext ctx);   <span class="c">// 只读 ctx，不产生副作用</span>
+}</pre>
+    </div>
+
+    <div class="code-wrap">
+      <div class="code-t">Core/AIAction.cs —— 动作是纯数据</div>
+<pre class="code"><span class="k">public</span> <span class="k">enum</span> AIActionKind { None, Wait, Face, Move, Jump, Dodge, Cast }
+
+<span class="k">public</span> <span class="k">readonly</span> <span class="k">struct</span> AIAction
+{
+    <span class="k">public</span> <span class="k">readonly</span> AIActionKind Kind;
+    <span class="k">public</span> <span class="k">readonly</span> <span class="k">float</span> DirX;          <span class="c">// -1 / 0 / 1</span>
+    <span class="k">public</span> <span class="k">readonly</span> AbilitySlot Slot;  <span class="c">// Kind == Cast 时有效</span>
+    <span class="k">public</span> <span class="k">readonly</span> <span class="k">string</span> Note;         <span class="c">// 写进决策日志的原因</span>
+
+    <span class="k">public</span> <span class="k">static</span> AIAction Wait(<span class="k">string</span> why) =&gt; <span class="k">new</span> AIAction(AIActionKind.Wait, 0f, <span class="k">default</span>, why);
+    <span class="k">public</span> <span class="k">static</span> AIAction Face(<span class="k">float</span> d)      =&gt; <span class="k">new</span> AIAction(AIActionKind.Face, d, <span class="k">default</span>, <span class="s">"face"</span>);
+    <span class="k">public</span> <span class="k">static</span> AIAction Move(<span class="k">float</span> d)      =&gt; <span class="k">new</span> AIAction(AIActionKind.Move, d, <span class="k">default</span>, <span class="s">"move"</span>);
+    <span class="k">public</span> <span class="k">static</span> AIAction Dodge(<span class="k">float</span> d, <span class="k">string</span> why)
+        =&gt; <span class="k">new</span> AIAction(AIActionKind.Dodge, d, <span class="k">default</span>, why);
+    <span class="k">public</span> <span class="k">static</span> AIAction Cast(AbilitySlot s, <span class="k">string</span> why)
+        =&gt; <span class="k">new</span> AIAction(AIActionKind.Cast, 0f, s, why);
+}</pre>
+    </div>
+
+    <p>
+      动作是「纯数据」而非直接调用，是为了让决策与执行分离：同一份 <code>AIAction</code> 可以喂给真实执行器、
+      回放器、或者一个只做统计的假执行器。批量对照实验（120 局那种）就靠这个分离才跑得起来。
+    </p>
+
+    <h3>6.4 主循环</h3>
+    <div class="code-wrap">
+      <div class="code-t">AIBrain.cs —— 节拍与主链</div>
+<pre class="code"><span class="k">public</span> <span class="k">sealed</span> <span class="k">class</span> AIBrain : MonoBehaviour
+{
+    [SerializeField] <span class="k">private</span> AIProfile profile;
+    [SerializeField] <span class="k">private</span> <span class="k">float</span> tickSeconds = 0.1f;
+
+    <span class="k">private</span> CharacterInstance self;
+    <span class="k">private</span> CharacterInstance enemy;
+    <span class="k">private</span> AbilityCaster caster;
+    <span class="k">private</span> CombatBody body;
+    <span class="k">private</span> AIActuator actuator;
+    <span class="k">private</span> IAIStage[] stages;
+    <span class="k">private</span> <span class="k">readonly</span> AIDecisionLog log = <span class="k">new</span> AIDecisionLog(128);
+    <span class="k">private</span> <span class="k">float</span> accumulator;
+    <span class="k">private</span> <span class="k">bool</span> enabledForArena;
+
+    <span class="k">void</span> Update()
+    {
+        <span class="k">if</span> (!enabledForArena || self == <span class="k">null</span> || self.IsDead) <span class="k">return</span>;
+
+        accumulator += Time.deltaTime;
+        <span class="k">if</span> (accumulator &lt; tickSeconds) <span class="k">return</span>;
+
+        <span class="c">// 不追帧：卡顿后最多补一个 tick，避免连发</span>
+        accumulator = Mathf.Min(accumulator - tickSeconds, tickSeconds);
+        Tick();
+    }
+
+    <span class="k">private</span> <span class="k">void</span> Tick()
+    {
+        PerceptionSnapshot snap = Perception.Build(self, enemy, profile, Time.time);
+        AIContext ctx = <span class="k">new</span> AIContext(self, snap, profile, caster, body);
+
+        <span class="k">int</span> retry = 0;
+        <span class="k">for</span> (<span class="k">int</span> i = 0; i &lt; stages.Length; i++)
+        {
+            StageResult r = stages[i].Evaluate(ctx);
+
+            <span class="k">if</span> (r.Verdict == StageVerdict.Handled)
+            {
+                actuator.Execute(r.Action);
+                log.Record(Time.time, stages[i].Id, r);
+                <span class="k">return</span>;                       <span class="c">// ↺ 回 S0，tick 结束</span>
+            }
+
+            <span class="k">if</span> (r.Verdict == StageVerdict.Retry &amp;&amp; retry &lt; 1)
+            {
+                retry++;
+                i--;                                  <span class="c">// 仅 S1：就地重试一次</span>
+            }
+        }
+
+        actuator.Execute(AIAction.Wait(<span class="s">"no stage handled"</span>));
+    }
+}</pre>
+    </div>
+    <p>
+      注意 <code>i--</code> 只对 <code>Retry</code> 生效，而 <code>Retry</code> 只由 S1 返回。
+      其它节点永远返回 <code>Continue</code> 或 <code>Handled</code>，从结构上杜绝死循环。
+    </p>
+
+    <h3>6.5 感知管线</h3>
+    <p>
+      S2 的九步里，①②③ 是「采集与识别」，④⑤⑥ 是「补齐与评分」，⑦⑧⑨ 是「估计与强弱」。
+      实现上建议拆成三个纯函数，方便单测：
+    </p>
+    <div class="code-wrap">
+      <div class="code-t">Perception/Perception.cs —— 只认可见信息</div>
+<pre class="code"><span class="k">public</span> <span class="k">static</span> PerceptionSnapshot Build(
+    CharacterInstance self, CharacterInstance enemy, AIProfile p, <span class="k">float</span> now)
+{
+    <span class="c">// ① 采集：位置、高度、血量、起手名、在途弹道、区域</span>
+    Observation o = Observation.Capture(self, enemy, now);
+    PerceptionSnapshot s = <span class="k">new</span> PerceptionSnapshot(o);
+
+    <span class="c">// ② 起手名 → 公开技能表 → 槽位与冷却</span>
+    <span class="k">if</span> (!<span class="k">string</span>.IsNullOrEmpty(o.WindupName)
+        &amp;&amp; PublicAbilityIndex.TryFind(o.WindupName, <span class="k">out</span> AbilityDefinition def))
+    {
+        s.MarkSeen(def.Slot);
+        s.EstimateCooldown(def, o.WindupName, p.CooldownErrorSeconds, now);
+    }
+
+    <span class="c">// ③ 平A 起手反推角色 → 连带绑定特质</span>
+    <span class="k">if</span> (o.WindupSlot == AbilitySlot.BasicAttack)
+        s.EnemyPersona = PublicAbilityIndex.PersonaOfBasicAttack(o.WindupName);
+
+    <span class="c">// ④ 未认出的槽位按公开池均值补齐</span>
+    s.FillUnknownWithPoolMean();
+
+    <span class="c">// ⑤⑥ 战力分与差距（再乘置信度）</span>
+    s.MyScore = SkillScore.Of(self.Loadout);
+    s.EnemyScore = SkillScore.Of(s.Slots);
+    s.Confidence = s.KnownCount / 5f * p.InfoUtilization;
+    s.SkillGap = (s.MyScore - s.EnemyScore) * s.Confidence;
+
+    <span class="c">// ⑦⑧ 预判：冷却 + 意图（带噪声）</span>
+    s.IntentGuess = IntentModel.Guess(o, s, p.IntentNoise);
+
+    <span class="c">// ⑨ 强弱</span>
+    s.Strength = StrengthJudge.Of(self.HealthRatio, enemy.HealthRatio,
+                                  s.SkillGap, s.ReadyCount);
+
+    <span class="c">// S3 的输入：威胁表（提前算好，供 S0/S4 复用）</span>
+    s.Threats = ThreatTable.Build(o, s, p, now);
+    <span class="k">return</span> s;
+}</pre>
+    </div>
+
+    <div class="note">
+      <div class="t">工程现状提醒</div>
+      工程里没有「按技能名反查槽位」的公开接口：<code>AbilityCatalog</code> 只提供
+      <code>Get(PersonaId, AbilitySlot)</code>。要落地 ②，需要补一个索引（见 7.3 的
+      <code>PublicAbilityIndex</code>），或者在 <code>AbilityDefinition.AbilityName</code> 上建一张
+      <code>Dictionary&lt;string, AbilityDefinition&gt;</code>。前者更干净，也方便未来做「公开表」的可视化。
+    </div>
+
+    <h3>6.6 威胁表</h3>
+    <p>
+      S3 的「按招式形状选躲法」在数据结构上就是一张表：每条威胁带<b>到达时间</b>与<b>预期伤害</b>，
+      躲法由形状决定。到达时间是排序键，也是 commit check 的比较对象。
+    </p>
+    <div class="code-wrap">
+      <div class="code-t">Perception/ThreatTable.cs</div>
+<pre class="code"><span class="k">public</span> <span class="k">enum</span> ThreatKind { MeleeRect, Dash, Line, Spread, DelayedLock, Zone, Terrain }
+
+<span class="k">public</span> <span class="k">readonly</span> <span class="k">struct</span> Threat
+{
+    <span class="k">public</span> <span class="k">readonly</span> ThreatKind Kind;
+    <span class="k">public</span> <span class="k">readonly</span> <span class="k">float</span> TimeToHit;   <span class="c">// 秒；Terrain 为 0</span>
+    <span class="k">public</span> <span class="k">public</span> <span class="k">readonly</span> <span class="k">float</span> Damage;     <span class="c">// 预期伤害（含减伤前）</span>
+    <span class="k">public</span> <span class="k">readonly</span> <span class="k">float</span> OriginX, OriginY, Radius;
+    <span class="k">public</span> <span class="k">readonly</span> <span class="k">int</span> SourceId;
+}
+
+<span class="k">public</span> <span class="k">static</span> EvasionAnswer Answer(<span class="k">in</span> Threat t, <span class="k">in</span> Observation o)
+{
+    <span class="k">switch</span> (t.Kind)
+    {
+        <span class="k">case</span> ThreatKind.MeleeRect:
+        <span class="k">case</span> ThreatKind.Dash:        <span class="k">return</span> EvasionAnswer.DodgeBackOrWalk;
+        <span class="k">case</span> ThreatKind.Line:
+        <span class="k">case</span> ThreatKind.Spread:      <span class="k">return</span> EvasionAnswer.JumpFirst;
+        <span class="k">case</span> ThreatKind.DelayedLock: <span class="k">return</span> EvasionAnswer.DodgeSide;
+        <span class="k">case</span> ThreatKind.Zone:        <span class="k">return</span> EvasionAnswer.WalkOut;
+        <span class="k">case</span> ThreatKind.Terrain:     <span class="k">return</span> EvasionAnswer.Jump;
+        <span class="k">default</span>:                     <span class="k">return</span> EvasionAnswer.None;
+    }
+}</pre>
+    </div>
+    <p>
+      注意 <code>Threat</code> 里的 <code>Damage</code> 只是「预期」，不是结算值。S4 判安全窗口、
+      S6 判 commit 时都用它做阈值比较，所以它必须包含<b>命中概率</b>的修正（例如散弹命中 1 片还是 2 片）。
+      一个简单做法：<code>Damage = pelletDamage × expectedPellets</code>，其中 <code>expectedPellets</code>
+      由 S2 的置信度与位置估算给出。
+    </p>
+
+    <h3>6.7 命中筛选：数据驱动，而不是 if-else 森林</h3>
+    <p>
+      S6 细则里给了 18 条形状条件（平A / 本我 / 超我 各 6）。把它们写成 18 个 <code>if</code> 会很难维护，
+      写成一张表则一目了然，也方便策划改数：
+    </p>
+    <div class="code-wrap">
+      <div class="code-t">Perception/HitRules.cs —— 18 条规则的数据化</div>
+<pre class="code"><span class="k">public</span> <span class="k">readonly</span> <span class="k">struct</span> HitRule
+{
+    <span class="k">public</span> <span class="k">readonly</span> AbilityShape Shape;
+    <span class="k">public</span> <span class="k">readonly</span> <span class="k">float</span> MaxRange;
+    <span class="k">public</span> <span class="k">readonly</span> <span class="k">float</span> MaxHeightDelta;
+    <span class="k">public</span> <span class="k">readonly</span> <span class="k">int</span> MinPellets;      <span class="c">// 0 = 不限制</span>
+    <span class="k">public</span> <span class="k">readonly</span> <span class="k">bool</span> RequiresReturn;   <span class="c">// 飞刃必须已回归</span>
+    <span class="k">public</span> <span class="k">readonly</span> <span class="k">bool</span> RequiresLowTarget; <span class="c">// 狂战：对方残血</span>
+}
+
+<span class="c">// 只列平A 的 6 条，本我/超我同理；键用 AbilityName</span>
+<span class="k">private</span> <span class="k">static</span> <span class="k">readonly</span> Dictionary&lt;<span class="k">string</span>, HitRule&gt; Rules = <span class="k">new</span>
+{
+    { <span class="s">"近战横斩"</span>, <span class="k">new</span> HitRule(AbilityShape.Rect,   2.0f, 1.0f, 0, <span class="k">false</span>, <span class="k">false</span>) },
+    { <span class="s">"蒸汽铳"</span>,   <span class="k">new</span> HitRule(AbilityShape.Spread, 5.0f, 0.6f, 2, <span class="k">false</span>, <span class="k">false</span>) },
+    { <span class="s">"长矛突刺"</span>, <span class="k">new</span> HitRule(AbilityShape.Line,   2.0f, 0.5f, 0, <span class="k">false</span>, <span class="k">false</span>) },
+    { <span class="s">"游侠短弓"</span>, <span class="k">new</span> HitRule(AbilityShape.Line,   8.0f, 0.6f, 0, <span class="k">false</span>, <span class="k">false</span>) },
+    { <span class="s">"时钟飞刃"</span>, <span class="k">new</span> HitRule(AbilityShape.Line,   5.0f, 0.6f, 0, <span class="k">true</span>,  <span class="k">false</span>) },
+    { <span class="s">"出拳"</span>,     <span class="k">new</span> HitRule(AbilityShape.Rect,   1.0f, 0.5f, 0, <span class="k">false</span>, <span class="k">false</span>) },
+};</pre>
+    </div>
+    <p>
+      判定顺序建议固定为：<b>状态排除 → 几何判定 → 边缘容差</b>。先排除「飞刃没回来 / 姿态中不能放 / CD 没好」，
+      再算距离与高度，最后用 <code>RangeMargin</code> 做一次「边缘落空」的折扣（贴边命中按概率算，不按必中算）。
+    </p>
+
+    <h3>6.8 选择与 commit check</h3>
+    <div class="code-wrap">
+      <div class="code-t">Stages/StageS7Cast.cs —— 优先级 + 特质覆盖 + 前摇预演</div>
+<pre class="code"><span class="k">public</span> <span class="k">bool</span> TrySelect(AIContext ctx, <span class="k">out</span> AIAction action)
+{
+    action = <span class="k">default</span>;
+
+    <span class="c">// ④ 特质「改主意」：先于优先级，直接替换候选</span>
+    <span class="k">if</span> (TraitOverrideTable.TryResolve(ctx, <span class="k">out</span> AbilitySlot forced)
+        &amp;&amp; CanUse(ctx, forced)
+        &amp;&amp; CommitSafe(ctx, forced))
+    {
+        action = AIAction.Cast(forced, <span class="s">"trait override"</span>);
+        <span class="k">return</span> <span class="k">true</span>;
+    }
+
+    AbilitySlot[] order = { AbilitySlot.Superego, AbilitySlot.Id, AbilitySlot.BasicAttack };
+    <span class="k">for</span> (<span class="k">int</span> i = 0; i &lt; order.Length; i++)
+    {
+        <span class="k">if</span> (!ctx.Snapshot.TryGetCandidate(order[i], <span class="k">out</span> Candidate c)) <span class="k">continue</span>;
+        <span class="k">if</span> (!c.Hit || !c.Ready) <span class="k">continue</span>;
+        <span class="k">if</span> (!CommitSafe(ctx, order[i])) <span class="k">continue</span>;   <span class="c">// 放不放，在这里</span>
+
+        action = AIAction.Cast(order[i], c.Rule);
+        <span class="k">return</span> <span class="k">true</span>;
+    }
+    <span class="k">return</span> <span class="k">false</span>;   <span class="c">// 情况二：等 0.1 秒</span>
+}
+
+<span class="k">private</span> <span class="k">static</span> <span class="k">bool</span> CommitSafe(AIContext ctx, AbilitySlot slot)
+{
+    AbilityDefinition d = ctx.Self.Loadout.GetDefinition(slot);
+    <span class="k">if</span> (d == <span class="k">null</span>) <span class="k">return</span> <span class="k">false</span>;
+
+    <span class="c">// 前摇 + 硬直 = 这段时间内我动不了</span>
+    <span class="k">float</span> window = d.WindupSeconds + d.ImmobileSeconds;
+
+    <span class="k">for</span> (<span class="k">int</span> i = 0; i &lt; ctx.Snapshot.Threats.Length; i++)
+    {
+        Threat t = ctx.Snapshot.Threats[i];
+        <span class="k">if</span> (t.TimeToHit &lt;= window
+            &amp;&amp; t.Damage &gt;= ctx.Profile.CommitDamageThreshold)
+        {
+            <span class="k">return</span> <span class="k">false</span>;   <span class="c">// 这 0.1–0.5 秒内会挨打，不放</span>
+        }
+    }
+    <span class="k">return</span> <span class="k">true</span>;
+}</pre>
+    </div>
+    <p>
+      <code>CommitDamageThreshold</code> 建议按最大生命的百分比配（例如 8%），而不是绝对值。
+      太小会导致 AI 永远不敢出手，太大又会「顶着大招换血」。这个值是调「勇」的核心旋钮之一。
+    </p>
+
+    <h3>6.9 配置：一套规则，多种性格</h3>
+    <table>
+      <thead><tr><th style="width:210px">字段</th><th style="width:110px">类型</th><th>作用</th><th style="width:160px">建议范围</th></tr></thead>
+      <tbody>
+        <tr><td><code>tickSeconds</code></td><td>float</td><td>决策节拍</td><td>0.1（固定）</td></tr>
+        <tr><td><code>reactionDelayTicks</code></td><td>int</td><td>人为延迟几拍才反应</td><td>0–2</td></tr>
+        <tr><td><code>cooldownErrorSeconds</code></td><td>float</td><td>冷却估算误差（五档）</td><td>0.12–1.20</td></tr>
+        <tr><td><code>intentNoise</code></td><td>float</td><td>意图预判噪声（五档）</td><td>0.10–0.80</td></tr>
+        <tr><td><code>infoUtilization</code></td><td>float</td><td>信息利用率，参与置信度</td><td>0.35–0.95</td></tr>
+        <tr><td><code>dodgeDiscipline</code></td><td>float</td><td>没威胁时抑制闪避的程度</td><td>0–1</td></tr>
+        <tr><td><code>aggressiveness</code></td><td>float</td><td>forward 贴脸 vs 留闪避</td><td>0–1</td></tr>
+        <tr><td><code>commitDamageThreshold</code></td><td>float</td><td>前摇期间可承受的伤害比例</td><td>0.05–0.12</td></tr>
+        <tr><td><code>healGapRatio</code></td><td>float</td><td>自我技能的血量缺口门槛</td><td>0.5–0.7</td></tr>
+        <tr><td><code>rangeTolerance</code></td><td>float</td><td>「差一点够到」的容差（格）</td><td>1.0–2.0</td></tr>
+        <tr><td><code>patience</code></td><td>float</td><td>超我是否等后摇</td><td>0–1</td></tr>
+        <tr><td><code>composure</code></td><td>float</td><td>对方抬手时的手抖程度</td><td>0–1</td></tr>
+      </tbody>
+    </table>
+    <p>
+      建议做成 ScriptableObject（<code>Assets/Data/AI/*.asset</code>），三个预设：
+      <code>AI_Rookie</code>（误差 1.20 / 噪声 0.80 / 纪律 0.3）、
+      <code>AI_Veteran</code>（0.50 / 0.35 / 0.7）、
+      <code>AI_Master</code>（0.12 / 0.10 / 0.95）。
+      这样「难度」是同一套代码的不同参数，而不是三份分支。
+    </p>
+
+    <h3>6.10 可观测性：没有日志的 AI 不可调</h3>
+    <p>
+      10 Hz 意味着每秒 10 条决策，一局 60 秒就是 600 条。必须有一个<strong>环形缓冲 + 覆盖层</strong>，
+      否则「AI 为什么不躲」只能靠猜。建议的最小集：
+    </p>
+    <ul>
+      <li><b>决策记录</b>：<code>tick / stageId / verdict / action / reason / confidence / strength</code>，保留最近 128 条。</li>
+      <li><b>屏幕覆盖</b>：当前 tick 的八行状态（每个节点返回了什么），以及威胁表的前三条。</li>
+      <li><b>Gizmos</b>：威胁区域（红）、候选技能射程（绿）、闪避方向（蓝）、当前选择（白）。</li>
+      <li><b>批量模拟</b>：固定种子、固定角色组合，跑 N 局，输出胜率与「每个节点的命中次数」。后者能直接看出哪条规则是死代码。</li>
+      <li><b>纯 C# 单测</b>：节点不依赖 Unity，可以直接断言。至少覆盖：S0 眩晕时不出手、S3 无威胁不闪避、S6 高度差判定、S7 优先级与 override、commit check 否决。</li>
+    </ul>
+
+    <h3>6.11 分阶段落地</h3>
+    <table>
+      <thead><tr><th style="width:70px">阶段</th><th style="width:210px">范围</th><th>验收标准</th></tr></thead>
+      <tbody>
+        <tr><td><b>P0</b></td><td>AIBrain + Actuator + S0 / S1</td><td>AI 能站起来、面向玩家、在眩晕/前摇时不误操作；决策日志可读。</td></tr>
+        <tr><td><b>P1</b></td><td>S2 + S6 + S7</td><td>能对木桩连续命中；三个攻击技能按形状分别判定；不会对着空气放技能。</td></tr>
+        <tr><td><b>P2</b></td><td>S3 + S4 + S5</td><td>能躲开有起手的近战与直线弹道；低血且在安全窗口会用自我技能；距离不够会主动接近。</td></tr>
+        <tr><td><b>P3</b></td><td>Profile / 特质 override / 批量模拟</td><td>三个难度档可切换；六条特质规则至少实现两条；120 局对照能复现「开 S3 提升胜率」的方向。</td></tr>
+      </tbody>
+    </table>
+    <p>
+      P2 的验收建议用<b>可复现的脚本</b>而不是手感：固定种子、固定角色、固定起始距离，跑 20 局，
+      统计「有起手的攻击被躲掉的概率」。这个数比「感觉会躲了」可靠得多。
+    </p>
+
+    <h3>6.12 反模式</h3>
+    <table>
+      <thead><tr><th style="width:250px">反模式</th><th>为什么错</th><th style="width:250px">正确做法</th></tr></thead>
+      <tbody>
+        <tr><td>用评分函数代替链序</td><td>评分会让「躲」和「打」互相压权，行为不可预测</td><td>固定链序，只有链序表达优先级</td></tr>
+        <tr><td>把 S2 写成会返回 Handled</td><td>感知一旦能「接管」，就会吞掉后面的防御</td><td>S2 永远 Continue，只写快照</td></tr>
+        <tr><td>在 S3 里直接读对手冷却</td><td>破坏信息隔离，AI 变成「全知」</td><td>只读 <code>PerceptionSnapshot</code></td></tr>
+        <tr><td>放完技能回 S7</td><td>再也走不到 S3，防御链失效</td><td>一律回 S0</td></tr>
+        <tr><td>没有威胁也闪避</td><td>0.5 秒冷却白扣，真该躲时没有</td><td><code>dodgeDiscipline</code> 把关</td></tr>
+        <tr><td>用无敌帧解释闪避强度</td><td>掩盖射程/高度问题，越调越偏</td><td>按 1 格位移调，无敌帧只防打断</td></tr>
+        <tr><td>拿 30 池最高伤害算期望</td><td>AI 会一直等自己没有的技能</td><td>只算自己携带的 3 个攻击技能</td></tr>
+        <tr><td>一个 tick 执行多个动作</td><td>时间预算与无敌帧语义全乱</td><td>首个 Handled 立即 return</td></tr>
+      </tbody>
+    </table>
+
+    <!--PART5-->
+  </div>
+</article>
+</body>
+</html>

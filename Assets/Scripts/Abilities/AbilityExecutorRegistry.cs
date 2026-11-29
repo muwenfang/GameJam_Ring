@@ -49,9 +49,11 @@ namespace Ring.Abilities
 
     /// <summary>
     /// 效果执行器接口：把「技能定义 + 一条 effectRef」翻译成效果实例。
-    /// 现阶段执行器只做**解析与摘要**（真正的命中判定/表现由战斗层消费实例后实现），
-    /// 但映射本身是可查询、可校验、可替换的 —— 战斗层实现空间判定后只要
-    /// <see cref="AbilityExecutorRegistry.Register"/> 覆盖同名执行器，框架代码不用改。
+    /// 映射本身可查询、可校验、可替换；<see cref="IAbilityEffectExecutor.IsImplemented"/> 由执行器
+    /// 自己声明「行为是否已落地」。11-27 起 13 类原语的运行时行为已分别在
+    /// <c>AbilityCaster</c>（命中形状 / 突进 / 地形 / 增益）、<c>CombatProjectile</c>（弹道 / 散射 / 折返）
+    /// 与 <c>CharacterInstance</c>（护盾 / 净化 / 姿态）实现，故内置执行器均标记为已落地；
+    /// 若将来出现「只登记、未实现」的原语，仍按 <see cref="AbilityExecutorRegistry.Register"/> 替换，框架代码不用改。
     /// </summary>
     public interface IAbilityEffectExecutor
     {
@@ -115,7 +117,7 @@ namespace Ring.Abilities
 
     public sealed class LineProjectileExecutor : AbilityEffectExecutorBase
     {
-        public LineProjectileExecutor() : base(AbilityEffectId.LineProjectile, "LineProjectileExecutor", false) { }
+        public LineProjectileExecutor() : base(AbilityEffectId.LineProjectile, "LineProjectileExecutor", true) { }
         protected override string BuildSummary(AbilityDefinition d)
         {
             var b = new StringBuilder();
@@ -146,7 +148,7 @@ namespace Ring.Abilities
 
     public sealed class ReturningProjectileExecutor : AbilityEffectExecutorBase
     {
-        public ReturningProjectileExecutor() : base(AbilityEffectId.ReturningProjectile, "ReturningProjectileExecutor", false) { }
+        public ReturningProjectileExecutor() : base(AbilityEffectId.ReturningProjectile, "ReturningProjectileExecutor", true) { }
         protected override string BuildSummary(AbilityDefinition d)
         {
             var b = new StringBuilder();
@@ -454,8 +456,19 @@ namespace Ring.Abilities
                 }
             }
 
+            int implemented = 0;
+            for (int i = 0; i < AbilityEffectIds.All.Length; i++)
+            {
+                IAbilityEffectExecutor executor = Resolve(AbilityEffectIds.All[i]);
+                if (executor != null && executor.IsImplemented)
+                {
+                    implemented++;
+                }
+            }
+
             report.Info(context, "已登记 " + Executors.Count + "/" + AbilityEffectIds.Count
-                + " 类原语；其中数值型已由 AbilityRuntime 落地，空间判定型仅登记入口。");
+                + " 类原语；其中 " + implemented + " 类已在运行时落地"
+                + (implemented == Executors.Count ? "（全部）。" : "，其余仅登记入口。"));
         }
 
         /// <summary>一行式映射总表，Editor 与文档生成用。</summary>

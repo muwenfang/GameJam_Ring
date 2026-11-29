@@ -173,6 +173,25 @@ namespace Ring.Characters
             return changed;
         }
 
+        /// <summary>
+        /// B12：按倍率派生一份运行时使用的数值（复制体专用）。
+        ///
+        /// 返回的是 <see cref="Object.Instantiate(Object)"/> 出来的运行时副本，不写回资产，
+        /// 因此「复制体生命/防御低 20%」不会污染本体与六个原资产。
+        /// 减伤按人设策略重算（与 TakeDamage 里的 baseReduction 同源），避免留下旧值。
+        /// </summary>
+        public CharacterBaseStats CreateCloneStats(float healthMultiplier, float defenseMultiplier)
+        {
+            CharacterBaseStats copy = Instantiate(this);
+            copy.name = name + "_Clone";
+            copy.hideFlags = HideFlags.DontSave;
+            copy.maxHealth = Mathf.Max(1f, maxHealth * Mathf.Max(0.05f, healthMultiplier));
+            copy.defense = Mathf.Max(0f, defense * Mathf.Max(0f, defenseMultiplier));
+            copy.damageReduction = Mathf.Clamp01(
+                CharacterBalance.ReductionFor(copy.persona, copy.defense));
+            return copy;
+        }
+
         /// <summary>收集本资产的配置问题。由 Editor 工具与运行时自检共用。</summary>
         public void CollectIssues(ValidationReport report)
         {

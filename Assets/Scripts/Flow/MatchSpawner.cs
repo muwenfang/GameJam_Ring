@@ -1,3 +1,4 @@
+using System;
 using System.Collections.Generic;
 using Ring.Bells;
 using Ring.Characters;
@@ -54,6 +55,34 @@ namespace Ring.Flow
         [Tooltip("是否给玩家角色挂上 PlayerMotor（用 GameInput 的移动轴）与 AbilityCaster。")]
         private bool attachPlayerMotor = true;
 
+        [SerializeField]
+        [Tooltip("是否给人机角色挂 AbilityCaster 与 AIBrain（S0–S7 决策链）。")]
+        private bool attachAiBrain = true;
+
+        // ApplyPlan 算出的「当前正在打的那一场」；-1 表示不分场次，此时不限制。
+        private static int aiActiveFirstId = -1;
+        private static int aiActiveSecondId = -1;
+
+        // 第一次落位之前一律不放开：生成时的六边形站位只有 3.5 格，若默认全放开，
+        // 五个人机会在开镜前就互相开打。等 StagePlan 真正算出当前场次再放行。
+        private static bool aiGateInitialized;
+
+        /// <summary>该角色的场次是否正在打（AIBrain 每 tick 查一次，避免场外对局提前分胜负）。</summary>
+        public static bool IsAiActive(int characterId)
+        {
+            if (characterId < 0 || !aiGateInitialized)
+            {
+                return false;
+            }
+
+            if (aiActiveFirstId < 0 && aiActiveSecondId < 0)
+            {
+                return true;
+            }
+
+            return characterId == aiActiveFirstId || characterId == aiActiveSecondId;
+        }
+
         [Header("场地落位（单图切镜，25×12 坐标统一）")]
         [SerializeField]
         [Tooltip("战斗地图展示器；留空自动在场景里找。有它才能读到当前地图的场地矩形与 25×12 格换算。")]
@@ -88,8 +117,18 @@ namespace Ring.Flow
         private bool logSpawn = true;
 
         private readonly List<CharacterInstance> instances = new List<CharacterInstance>(PersonaIds.Count);
+
+        /// <summary>B12 复制体实体（不注册进钟声名册，只在场上当对手）。</summary>
+        private readonly List<CharacterInstance> clones = new List<CharacterInstance>(2);
+
         private ArenaPlan currentPlan;
         private bool subscribedToPresenter;
+
+        /// <summary>
+        /// B12：某个复制体被击败（cloneId, 本体 id）。GameFlow 订阅它做「本轮通过」的流程处理；
+        /// 复制体不是参与者，所以既不会走 NotifyDeath，也不会淘汰任何人。
+        /// </summary>
+        public event Action<int, int> CloneDefeated;
 
         private void Awake()
         {
@@ -101,6 +140,12 @@ namespace Ring.Flow
         public IReadOnlyList<CharacterInstance> Instances
         {
             get { return instances; }
+        }
+
+        /// <summary>当前在场的复制体（B12）；没有落单者时为空。</summary>
+        public IReadOnlyList<CharacterInstance> Clones
+        {
+            get { return clones; }
         }
 
         public int SpawnedCount
@@ -231,10 +276,19 @@ namespace Ring.Flow
             currentPlan = plan;
             if (plan == null)
             {
+                ClearClones();
                 return;
             }
 
+            // 先补/撤复制体，再落位：StagePlan 会按 duel.SecondId（= 复制体 id）去摆位。
+            EnsureClones(plan);
             StagePlan(plan);
+        }
+
+        /// <summary>按 id 找角色实例（含复制体）；找不到返回 null。</summary>
+        public CharacterInstance FindCharacter(int participantId)
+        {
+            return FindById(participantId);
         }
 
         /// <summary>重摆当前这一轮（地图切换完成、视口变化后调用）。</summary>
@@ -244,6 +298,184 @@ namespace Ring.Flow
             {
                 StagePlan(currentPlan);
             }
+        }
+
+        // ---------- B12 复制体 ----------
+
+        /// <summary>
+        /// 让场上的复制体与这一轮安排一致：该有的补上，不该有的撤掉。
+        ///
+        /// 只有在 <see cref="ArenaDuel.AgainstClone"/> 且落单者存在时才需要复制体；
+        /// 复制体 id 由 <see cref="BellClone.IdOf"/> 从本体 id 推出，所以同一轮重复调用是幂等的。
+        /// </summary>
+        private void EnsureClones(ArenaPlan plan)
+        {
+            var wantedSources = new List<int>(2);
+            var wantedIds = new List<int>(2);
+            for (int i = 0; i < plan.Duels.Count; i++)
+            {
+                ArenaDuel duel = plan.Duels[i];
+                if (duel == null || !duel.AgainstClone || duel.FirstId < 0)
+                {
+                    continue;
+                }
+
+                wantedSources.Add(duel.FirstId);
+                wantedIds.Add(BellClone.IsCloneId(duel.SecondId)
+                    ? duel.SecondId
+                    : BellClone.IdOf(duel.FirstId));
+            }
+
+            for (int i = clones.Count - 1; i >= 0; i--)
+            {
+                CharacterInstance clone = clones[i];
+                if (clone == null)
+                {
+                    clones.RemoveAt(i);
+                    continue;
+                }
+
+                if (!wantedIds.Contains(clone.Id))
+                {
+                    clones.RemoveAt(i);
+                    RemoveClone(clone);
+                }
+            }
+
+            for (int i = 0; i < wantedIds.Count; i++)
+            {
+                if (FindClone(wantedIds[i]) == null)
+                {
+                    SpawnClone(wantedSources[i], wantedIds[i]);
+                }
+            }
+        }
+
+        /// <summary>生成一个复制体：数值打八折、卡组与本体相同、由 AI 驱动。</summary>
+        private CharacterInstance SpawnClone(int sourceId, int cloneId)
+        {
+            CharacterInstance source = null;
+            for (int i = 0; i < instances.Count; i++)
+            {
+                if (instances[i] != null && instances[i].Id == sourceId)
+                {
+                    source = instances[i];
+                    break;
+                }
+            }
+
+            if (source == null || source.Stats == null)
+            {
+                Debug.LogWarning("[落位] B12 找不到本体 " + sourceId + "，本轮不生成复制体。", this);
+                return null;
+            }
+
+            var go = new GameObject("复制体_" + source.DisplayName);
+            go.transform.SetParent(transform, false);
+            go.transform.position = source.transform.position + Vector3.right * 0.6f;
+
+            CharacterBaseStats scaled = source.Stats.CreateCloneStats(
+                BellClone.DefaultHealthMultiplier, BellClone.DefaultDefenseMultiplier);
+
+            CharacterInstance clone = go.AddComponent<CharacterInstance>();
+            clone.Initialize(cloneId, scaled, false);
+            go.name = "复制体_" + source.DisplayName;
+            if (clone.Participant != null)
+            {
+                clone.Participant.DisplayName = BellClone.DisplayNameOf(source.DisplayName);
+            }
+
+            // 复制体拿本体的整套卡：不注册进名册，所以只是「同构的对手」，不会动真人的牌。
+            if (source.Participant != null && clone.Participant != null)
+            {
+                for (int i = 0; i < source.Participant.Traits.Count; i++)
+                {
+                    clone.Participant.AddTrait(source.Participant.Traits[i]);
+                }
+
+                for (int i = 0; i < source.Participant.Skills.Count; i++)
+                {
+                    clone.Participant.AddSkill(source.Participant.Skills[i]);
+                }
+            }
+
+            clone.RefreshLoadout();
+
+            go.AddComponent<CombatBody>();
+            go.AddComponent<AbilityCaster>();
+            go.AddComponent<Ring.AI.AIBrain>();
+
+            clone.Died += HandleCloneDied;
+            clones.Add(clone);
+
+            if (logStage)
+            {
+                Debug.Log("[落位] B12 复制体已生成：" + clone.Participant.DisplayName
+                    + "（id " + cloneId + "，生命 ×" + BellClone.DefaultHealthMultiplier.ToString("0.##")
+                    + "，防御 ×" + BellClone.DefaultDefenseMultiplier.ToString("0.##") + "）", this);
+            }
+
+            return clone;
+        }
+
+        private CharacterInstance FindClone(int cloneId)
+        {
+            for (int i = 0; i < clones.Count; i++)
+            {
+                if (clones[i] != null && clones[i].Id == cloneId)
+                {
+                    return clones[i];
+                }
+            }
+
+            return null;
+        }
+
+        private void HandleCloneDied(CharacterInstance clone)
+        {
+            if (clone == null)
+            {
+                return;
+            }
+
+            clone.Died -= HandleCloneDied;
+            int cloneId = clone.Id;
+            int sourceId = BellClone.SourceOf(cloneId);
+            clones.Remove(clone);
+
+            if (logStage)
+            {
+                Debug.Log("[落位] B12 复制体（id " + cloneId + "）被击败，本体 " + sourceId + " 本轮通过。", this);
+            }
+
+            if (CloneDefeated != null)
+            {
+                CloneDefeated(cloneId, sourceId);
+            }
+
+            // Destroy 是延迟执行的，在受击回调里销毁是安全的。
+            clone.Despawn();
+        }
+
+        private void RemoveClone(CharacterInstance clone)
+        {
+            if (clone == null)
+            {
+                return;
+            }
+
+            clone.Died -= HandleCloneDied;
+            clone.Despawn();
+        }
+
+        private void ClearClones()
+        {
+            for (int i = 0; i < clones.Count; i++)
+            {
+                RemoveClone(clones[i]);
+            }
+
+            clones.Clear();
         }
 
         private void StagePlan(ArenaPlan plan)
@@ -271,6 +503,20 @@ namespace Ring.Flow
                 }
 
                 return;
+            }
+
+            // 只让「当前这一场」的 AI 决策：其余场次停在镜头外，若也开打会提前把人对掉。
+            aiGateInitialized = true;
+            if (hasStage && stagedIndex >= 0 && stagedIndex < plan.Duels.Count && plan.Duels[stagedIndex] != null)
+            {
+                ArenaDuel active = plan.Duels[stagedIndex];
+                aiActiveFirstId = active.FirstId;
+                aiActiveSecondId = active.SecondId;
+            }
+            else
+            {
+                aiActiveFirstId = -1;
+                aiActiveSecondId = -1;
             }
 
             for (int d = 0; d < plan.Duels.Count; d++)
@@ -464,6 +710,27 @@ namespace Ring.Flow
                     caster.SetUnitsPerCell(stage.CellSize);
                 }
             }
+
+            // 复制体与真人同源：格距必须一起同步，否则它的技能射程会按 1 格算。
+            for (int i = 0; i < clones.Count; i++)
+            {
+                CharacterInstance clone = clones[i];
+                if (clone == null)
+                {
+                    continue;
+                }
+
+                if (clone.Body != null)
+                {
+                    clone.Body.SetUnitsPerCell(stage.CellSize);
+                }
+
+                AbilityCaster cloneCaster = clone.GetComponent<AbilityCaster>();
+                if (cloneCaster != null)
+                {
+                    cloneCaster.SetUnitsPerCell(stage.CellSize);
+                }
+            }
         }
 
         private bool TryGetStage(out MapStage stage)
@@ -503,6 +770,8 @@ namespace Ring.Flow
         /// <summary>销毁本局所有角色（回主菜单、重开时调用）。</summary>
         public void DespawnAll()
         {
+            ClearClones();
+
             for (int i = 0; i < instances.Count; i++)
             {
                 if (instances[i] != null)
@@ -534,6 +803,14 @@ namespace Ring.Flow
                 if (instances[i] != null)
                 {
                     instances[i].RefreshLoadout();
+                }
+            }
+
+            for (int i = 0; i < clones.Count; i++)
+            {
+                if (clones[i] != null)
+                {
+                    clones[i].RefreshLoadout();
                 }
             }
         }
@@ -585,6 +862,15 @@ namespace Ring.Flow
                 }
             }
 
+            // B12：复制体也要能被落位 / 取卡查询找到。
+            for (int i = 0; i < clones.Count; i++)
+            {
+                if (clones[i] != null && clones[i].Id == participantId)
+                {
+                    return clones[i];
+                }
+            }
+
             return null;
         }
 
@@ -612,6 +898,12 @@ namespace Ring.Flow
                 go.AddComponent<PlayerMotor>();
                 go.AddComponent<AbilityCaster>();
             }
+            else if (!isPlayer && attachAiBrain)
+            {
+                // 人机与玩家同构：同一个 AbilityCaster，只是输入来自 AIBrain 而不是 GameInput。
+                go.AddComponent<AbilityCaster>();
+                go.AddComponent<Ring.AI.AIBrain>();
+            }
 
             return instance;
         }
@@ -625,6 +917,7 @@ namespace Ring.Flow
 
             subscribedToPresenter = false;
             instances.Clear();
+            clones.Clear();
             Player = null;
             currentPlan = null;
         }

@@ -259,6 +259,27 @@ namespace Ring.Characters
         }
 
         /// <summary>
+        /// 取消当前单次动作（含举盾），且**不补发**未结算的命中回调。用于「施法被受击打断」：
+        /// 动作作废、伤害不落地，与 <see cref="Interrupt"/> 的「打断也补结算」语义相反。
+        /// </summary>
+        public void CancelAction()
+        {
+            if (action == null)
+            {
+                return;
+            }
+
+            StopCoroutine(action);
+            action = null;
+            activeAction = string.Empty;
+            pendingImpact = null;
+            impactFired = true;
+            IsShieldRaised = false;
+            shieldCancelRequested = false;
+            ResumeLocomotion();
+        }
+
+        /// <summary>
         /// 外部重建 Visual 之后调用（例如角色被提升为玩家时重建外观），
         /// 重新绑定渲染器并套用当前状态帧、缩放与脚底对齐。
         /// </summary>

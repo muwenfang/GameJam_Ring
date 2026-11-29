@@ -59,6 +59,16 @@ namespace Ring.Flow
         [SerializeField] private float knockbackDurationSeconds = 0.2f;
         [SerializeField] private bool logActions;
 
+        [Header("物理（B4：角色刚体与碰撞体）")]
+        [Tooltip("开：角色根节点补一个 Kinematic Rigidbody2D + BoxCollider2D。位移仍由本组件解算（地面锁定/墙体），"
+                 + "物理体只提供「角色是一个有体积的物理对象」这一前提，不会改变现有手感。"
+                 + "真正的重力站立（Dynamic + 地面碰撞）仍是独立大改，见 Docs/09。")]
+        [SerializeField] private bool enablePhysicsBody = true;
+        [Tooltip("碰撞体尺寸（本地单位）：默认 1×2，脚底对齐根节点原点。")]
+        [SerializeField] private Vector2 physicsColliderSize = new Vector2(1f, 2f);
+        [Tooltip("碰撞体偏移：默认 (0,1)，即从脚底向上 2 格。")]
+        [SerializeField] private Vector2 physicsColliderOffset = new Vector2(0f, 1f);
+
         private CharacterInstance instance;
         private readonly List<CombatWall> wallList = new List<CombatWall>(8);
 
@@ -90,6 +100,9 @@ namespace Ring.Flow
         private float pullTimeout;
         private bool pulling;
 
+        /// <summary>施法前摇/冲刺位移期间锁住玩家输入，脚本位移照常走。</summary>
+        private bool movementLocked;
+
         public Vec2 FacingVector => facing;
         public int FacingSign => facingSign;
         public bool IsAirborne => airborne;
@@ -107,6 +120,43 @@ namespace Ring.Flow
             // 真正的落位由 MatchSpawner 用当前地图的 GroundSurfaceY 覆盖。
             groundLineY = transform.position.y;
             RebuildWalls();
+            EnsurePhysicsBody();
+        }
+
+        /// <summary>
+        /// 给角色补上「刚体 + 碰撞体」。位移仍由 CombatBody 自己解算并直接写 transform，
+        /// 所以这里用 Kinematic、零重力、关插值：物理体只提供体积与未来查询用的碰撞面，
+        /// 不改动现有地面锁定/墙体手感。重复调用安全。
+        /// </summary>
+        private void EnsurePhysicsBody()
+        {
+            if (!enablePhysicsBody)
+            {
+                return;
+            }
+
+            Rigidbody2D rigidbody2D = GetComponent<Rigidbody2D>();
+            if (rigidbody2D == null)
+            {
+                rigidbody2D = gameObject.AddComponent<Rigidbody2D>();
+            }
+
+            rigidbody2D.bodyType = RigidbodyType2D.Kinematic;
+            rigidbody2D.gravityScale = 0f;
+            rigidbody2D.freezeRotation = true;
+            rigidbody2D.interpolation = RigidbodyInterpolation2D.None;
+            rigidbody2D.collisionDetectionMode = CollisionDetectionMode2D.Continuous;
+            rigidbody2D.simulated = true;
+
+            BoxCollider2D box = GetComponent<BoxCollider2D>();
+            if (box == null)
+            {
+                box = gameObject.AddComponent<BoxCollider2D>();
+            }
+
+            box.isTrigger = false;
+            box.size = new Vector2(Mathf.Max(0.1f, physicsColliderSize.x), Mathf.Max(0.1f, physicsColliderSize.y));
+            box.offset = physicsColliderOffset;
         }
 
         private void Update()
@@ -155,7 +205,7 @@ namespace Ring.Flow
                     delta += launchVelocity * deltaTime;
                 }
 
-                if (!instance.Combat.Immobile && !instance.Derived.Immobile)
+                if (!instance.Combat.Immobile && !instance.Derived.Immobile && !movementLocked)
                 {
                     delta += moveInput * (instance.MoveSpeedCellsPerSecond * unitsPerCell * deltaTime);
                 }
@@ -187,6 +237,21 @@ namespace Ring.Flow
         }
 
         // ---------------- 输入 ----------------
+
+        /// <summary>
+        /// 施法前摇 / 冲刺期间锁住玩家方向输入（脚本位移、击退、闪避照常）。
+        /// 与 <see cref="CharacterInstance"/> 的禁足/眩晕是两回事：这里只挡「玩家自己走」。
+        /// </summary>
+        public void SetMovementLocked(bool locked)
+        {
+            movementLocked = locked;
+            if (locked)
+            {
+                moveInput = Vec2.Zero;
+            }
+        }
+
+        public bool MovementLocked => movementLocked;
 
         public void SetMoveInput(Vec2 input)
         {
