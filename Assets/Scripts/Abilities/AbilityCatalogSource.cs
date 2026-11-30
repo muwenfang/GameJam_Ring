@@ -29,7 +29,7 @@ namespace Ring.Abilities
 
     /// <summary>
     /// 由一份 <see cref="AbilityDefinition"/> 列表构成的数据源。
-    /// <see cref="AbilityTuningAsset"/> 把资产里的 30 条定义转成这个类型后注入门面；
+    /// <see cref="AbilityTuningAsset"/> 把资产里的 25 条定义转成这个类型后注入门面；
     /// 离线测试也可以直接用它构造一张「改过数值的表」。
     /// </summary>
     public sealed class AbilityDefinitionListSource : IAbilityCatalogSource
@@ -73,7 +73,7 @@ namespace Ring.Abilities
             return index.TryGetValue(Key(persona, slot), out definition);
         }
 
-        /// <summary>接口实现：按 30 条的标准口径自检。</summary>
+        /// <summary>接口实现：按 25 条的标准口径自检。</summary>
         public void CollectIssues(ValidationReport report)
         {
             CollectIssues(report, AbilityCatalog.TotalCount);

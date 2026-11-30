@@ -17,6 +17,26 @@ namespace Ring.Flow
         private float frameTimer;
         private int frameIndex;
 
+        // 纯视觉偏移：判定仍走弹道自身的格坐标，这个偏移只影响画在哪里。
+        private Vector2 visualOffset;
+
+        /// <summary>
+        /// 设置渲染相对判定点的偏移。横版角色根节点在脚底，
+        /// 箭需要抬到胸口高度，否则会贴着地面水平滑行（判定不受影响）。
+        /// </summary>
+        public void SetVisualOffset(Vector2 offset)
+        {
+            visualOffset = offset;
+        }
+
+        /// <summary>覆盖基础着色。箭矢序列帧自带颜色，需要还原成原色（白）而不是弹道的类别色。</summary>
+        public void SetTint(Color color)
+        {
+            baseColor = color;
+            EnsureRenderer();
+            spriteRenderer.color = color;
+        }
+
         public static ProjectileView Create(Transform parent, Color color, float size)
         {
             GameObject go = new GameObject("Projectile");
@@ -93,7 +113,10 @@ namespace Ring.Flow
 
         public void SetWorldPosition(Vector3 position)
         {
-            transform.position = position;
+            transform.position = new Vector3(
+                position.x + visualOffset.x,
+                position.y + visualOffset.y,
+                position.z);
         }
 
         private void EnsureRenderer()

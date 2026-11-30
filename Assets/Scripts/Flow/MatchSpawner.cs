@@ -9,7 +9,7 @@ using UnityEngine;
 namespace Ring.Flow
 {
     /// <summary>
-    /// 开局生成六个角色：一个玩家、五个人机；并按 <see cref="ArenaPlan"/> 把六人摆进三场 1v1。
+    /// 开局生成五个角色：一个玩家、四个人机；并按 <see cref="ArenaPlan"/> 把五人摆进三场 1v1（一场轮空）。
     ///
     /// 顺序固定按角色总表来（总表里第几个人设就是第几个 id），玩家由 <see cref="playerPersona"/> 指定；
     /// 这样人机与玩家的 id 稳定，钟声配对、调试与存档都好对。
@@ -26,7 +26,7 @@ namespace Ring.Flow
     public sealed class MatchSpawner : MonoBehaviour
     {
         [SerializeField]
-        [Tooltip("六个人设的数值总表（Assets/Data/Characters/CharacterRoster.asset）。")]
+        [Tooltip("五个人设的数值总表（Assets/Data/Characters/CharacterRoster.asset）。")]
         private CharacterRoster roster;
 
         [SerializeField]
@@ -35,7 +35,7 @@ namespace Ring.Flow
 
         [Header("生成站位（ApplyPlan 之前的初始站位）")]
         [SerializeField]
-        [Tooltip("六个角色的圆形站位半径（世界单位）。")]
+        [Tooltip("五个角色的圆形站位半径（世界单位）。")]
         private float spawnRadius = 3.5f;
 
         [Header("三场 1v1 落位")]
@@ -174,7 +174,7 @@ namespace Ring.Flow
             set { playerPersona = value; }
         }
 
-        /// <summary>按总表生成六个角色并注册到钟声系统；成功时返回 true，playerId 为玩家 id。</summary>
+        /// <summary>按总表生成五个角色并注册到钟声系统；成功时返回 true，playerId 为玩家 id。</summary>
         public bool SpawnMatch(out int playerId)
         {
             playerId = -1;
@@ -194,7 +194,7 @@ namespace Ring.Flow
 
             if (roster.Characters.Count < PersonaIds.Count)
             {
-                Debug.LogWarning("[生成] 角色总表只有 " + roster.Characters.Count + " 个角色，不足 6 人。", this);
+                Debug.LogWarning("[生成] 角色总表只有 " + roster.Characters.Count + " 个角色，不足 5 人。", this);
             }
 
             DespawnAll();

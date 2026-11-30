@@ -17,7 +17,7 @@ namespace Ring.Abilities
         /// <summary>默认：公式 + 显式特例覆盖表（对应「保留文档 12.5%」）。</summary>
         DocumentExceptions = 1,
 
-        /// <summary>只认覆盖表；未覆盖的人设减伤按 0 处理，要求覆盖表覆盖全部 6 人。</summary>
+        /// <summary>只认覆盖表；未覆盖的人设减伤按 0 处理，要求覆盖表覆盖全部 5 人。</summary>
         OverrideOnly = 2,
     }
 
@@ -110,7 +110,7 @@ namespace Ring.Abilities
         public string Q1DecidedOn = "2026-11-26";
 
         public string Q1FollowUp = "若策划确认改按 15%：把本资产 Policy 切为 FormulaOnly（或删掉 Ranger 覆盖），"
-            + "再用 Editor 菜单「按公式回填（含文档特例）」同步六份 Character_*.asset，"
+            + "再用 Editor 菜单「按公式回填（含文档特例）」同步五份 Character_*.asset，"
             + "并更新 Docs/01 的总表与 CharacterReferenceTable 快照。全程不需要改 C# 代码。";
 
         public string Notes = string.Empty;

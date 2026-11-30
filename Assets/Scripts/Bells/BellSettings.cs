@@ -21,7 +21,7 @@ namespace Ring.Bells
         [Min(2)]
         public int regionCount = BellRules.DefaultRegionCount;
 
-        [Tooltip("普通阶段每场 1v1 的对数，文档为 3 场（6 人）。")]
+        [Tooltip("普通阶段每场 1v1 的对数，文档为 3 场（5 人时其中一场轮空）。")]
         [Min(1)]
         public int matchCount = BellRules.DefaultMatchCount;
 

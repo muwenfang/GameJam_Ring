@@ -15,7 +15,7 @@ namespace Ring.Flow
     /// </summary>
     public static class BellClone
     {
-        /// <summary>复制体 id 起点；六个真人 id 是 0..5，不会撞号。</summary>
+        /// <summary>复制体 id 起点；五个真人 id 是 0..4，不会撞号。</summary>
         public const int IdBase = 1000;
 
         /// <summary>B12：复制体生命低 20%。</summary>

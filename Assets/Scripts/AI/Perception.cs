@@ -8,12 +8,12 @@ using UnityEngine;
 namespace Ring.AI
 {
     /// <summary>
-    /// 「公开技能表」的内存索引：30 条 AbilityDefinition 按人设/槽位/名字三种方式查。
+    /// 「公开技能表」的内存索引：25 条 AbilityDefinition 按人设/槽位/名字三种方式查。
     /// AI 只允许通过它了解对手，绝不碰对方的 AbilityRuntime。
     /// </summary>
     public static class PublicAbilityIndex
     {
-        private const int PersonaCount = 6;
+        private const int PersonaCount = 5;
 
         private static readonly Dictionary<PersonaId, AbilityDefinition[]> byPersona =
             new Dictionary<PersonaId, AbilityDefinition[]>();

@@ -7,7 +7,7 @@ namespace Ring.Abilities
 {
     /// <summary>
     /// 一张能力卡 = (人设, 槽位)。这是「五个能力可以分开到不同角色身上」的载体：
-    ///   剑客·特质 + 力士·普攻 + 钟表师·本我 + 剑客·自我 + 游侠·超我
+    ///   剑客·特质 + 斯巴达·普攻 + 钟表师·本我 + 剑客·自我 + 游侠·超我
     /// 拼在同一个人身上是合法的，而一张卡永远属于某个人设的某个槽位。
     /// </summary>
     public readonly struct AbilityCard : IEquatable<AbilityCard>

@@ -72,16 +72,6 @@ namespace Ring.AI
                     }
 
                     break;
-
-                case PersonaId.Strongman:
-                    // 力量 2 层 → 眩晕平A。
-                    if (self.Abilities.WindGraceStacks >= StackNeed(self, 2) && IsHittable(s, AbilitySlot.BasicAttack))
-                    {
-                        action = AIAction.Cast(AbilitySlot.BasicAttack, "力量2层→眩晕平A");
-                        return true;
-                    }
-
-                    break;
             }
 
             return false;

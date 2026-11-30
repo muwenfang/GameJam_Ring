@@ -5,7 +5,7 @@ using UnityEngine;
 namespace Ring.Characters
 {
     /// <summary>
-    /// 一个人设的「基础数值」资产。六个角色各一份，全部可在 Inspector 里改，
+    /// 一个人设的「基础数值」资产。五个角色各一份，全部可在 Inspector 里改，
     /// 对应文档的结论：「为了测试和改动方便，数据需要能够在 inspector 中配置」。
     ///
     /// 这里只放数值，不放任何行为。技能与特质的效果逻辑在各自的系统里，
@@ -50,7 +50,7 @@ namespace Ring.Characters
         [Tooltip("移速（格/秒）。文档公式为 速度 × 0.03。")]
         [SerializeField] private float moveSpeedCellsPerSecond = 3.9f;
 
-        [Tooltip("跳跃高度（格）。六人相同，仍各自保存便于单独调整。")]
+        [Tooltip("跳跃高度（格）。五人相同，仍各自保存便于单独调整。")]
         [SerializeField] private float jumpHeightCells = 2f;
 
         [Header("普通攻击")]
@@ -60,14 +60,14 @@ namespace Ring.Characters
         [SerializeField] private BasicAttackProfile basicAttack = new BasicAttackProfile();
 
         [Header("闪避")]
-        [Tooltip("闪避位移距离（格）。")]
-        [SerializeField] private float dodgeDistanceCells = 3f;
+        [Tooltip("闪避位移距离（格）。全角色统一 1 格；实际值由 CombatBody 的运行时统一规格覆盖。")]
+        [SerializeField] private float dodgeDistanceCells = 1f;
 
         [Tooltip("闪避位移耗时（秒）。")]
         [SerializeField] private float dodgeDurationSeconds = 0.25f;
 
-        [Tooltip("闪避冷却（秒）。")]
-        [SerializeField] private float dodgeCooldownSeconds = 3f;
+        [Tooltip("闪避冷却（秒）。全角色统一 0.5 秒；实际值由 CombatBody 的运行时统一规格覆盖。")]
+        [SerializeField] private float dodgeCooldownSeconds = 0.5f;
 
         [Tooltip("闪避期间是否无敌。")]
         [SerializeField] private bool dodgeGrantsInvulnerability = true;
@@ -177,7 +177,7 @@ namespace Ring.Characters
         /// B12：按倍率派生一份运行时使用的数值（复制体专用）。
         ///
         /// 返回的是 <see cref="Object.Instantiate(Object)"/> 出来的运行时副本，不写回资产，
-        /// 因此「复制体生命/防御低 20%」不会污染本体与六个原资产。
+        /// 因此「复制体生命/防御低 20%」不会污染本体与五个原资产。
         /// 减伤按人设策略重算（与 TakeDamage 里的 baseReduction 同源），避免留下旧值。
         /// </summary>
         public CharacterBaseStats CreateCloneStats(float healthMultiplier, float defenseMultiplier)

@@ -34,7 +34,7 @@ namespace Ring.Flow
         /// <summary>状态变化：(from, to)。</summary>
         public event Action<MatchState, MatchState> StateChanged;
 
-        /// <summary>六个角色已生成完毕：(玩家 id, 参与者数量)。</summary>
+        /// <summary>五个角色已生成完毕：(玩家 id, 参与者数量)。</summary>
         public event Action<int, int> ParticipantsSpawned;
 
         /// <summary>本局有了结果：胜利 / 失败。</summary>

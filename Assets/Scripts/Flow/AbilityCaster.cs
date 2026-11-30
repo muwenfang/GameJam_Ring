@@ -77,13 +77,11 @@ namespace Ring.Flow
         private readonly List<int> hitBuffer = new List<int>(8);
 
         private SwordsmanSpriteAnimation swordAnimation;
-        private StrongmanSpriteAnimation strongmanAnimation;
         private SpartanSpriteAnimation spartanAnimation;
         private ElfRangerSpriteAnimation rangerAnimation;
         private Sprite[] arrowFrames;
         private bool arrowFramesLoaded;
         private float projectileTime;
-        private float meditationHealTimer;
         private readonly Dictionary<ProjectileState, ProjectileView> projectileViews =
             new Dictionary<ProjectileState, ProjectileView>();
 
@@ -161,7 +159,6 @@ namespace Ring.Flow
                 return;
             }
 
-            TickMeditation();
             TickCastState(Time.deltaTime);
 
             GameInput input = GameInput.Instance;
@@ -423,7 +420,6 @@ namespace Ring.Flow
         private void CancelCasterAction()
         {
             SwordAnimation?.CancelAction();
-            StrongmanAnimation?.CancelAction();
             SpartanAnimation?.CancelAction();
             RangerAnimation?.CancelAction();
         }
@@ -577,10 +573,7 @@ namespace Ring.Flow
                 instance.CleanseDamageOverTime();
             }
 
-            // 调息的护盾只在「全程未挨打」结束时给，施法瞬间不能先领一份。
-            bool shieldOnStanceEnd = definition.Persona == PersonaId.Strongman
-                                     && slot == AbilitySlot.Ego;
-            if (!shieldOnStanceEnd && activation.ShieldAmount > 0f)
+            if (activation.ShieldAmount > 0f)
             {
                 instance.AddShield(activation.ShieldAmount, activation.ShieldSeconds);
             }
@@ -644,11 +637,6 @@ namespace Ring.Flow
                 return CombatStances.Berserk;
             }
 
-            if (definition.Persona == PersonaId.Strongman && slot == AbilitySlot.Ego)
-            {
-                return CombatStances.Meditation;
-            }
-
             return null;
         }
 
@@ -665,14 +653,12 @@ namespace Ring.Flow
                 return;
             }
 
-            // 举盾/调息的移速与受伤倍率由姿态表统一提供，撤掉技能定义里重复注册的同类修正。
+            // 举盾的移速与受伤倍率由姿态表统一提供，撤掉技能定义里重复注册的同类修正。
             // 狂战还需要定义里的防御/攻击间隔/普攻伤害修正，因此不能整槽清空。
-            if (stanceId == CombatStances.ShieldWall || stanceId == CombatStances.Meditation)
+            if (stanceId == CombatStances.ShieldWall)
             {
                 instance.Abilities.CancelModifiers(slot);
             }
-
-            meditationHealTimer = 0f;
         }
 
         private void ExecuteAbility(AbilityActivation activation, AbilitySlot slot, int serial)
@@ -702,14 +688,6 @@ namespace Ring.Flow
                 // 冲刺方向在按下瞬间锁定，前摇期间鼠标/走位都不能改道。
                 Vec2 dashDirection = GetAimDirection();
                 StartCoroutine(ExecuteDashRoutine(definition, activation, serial, dashDirection));
-                return;
-            }
-
-            if (definition.Persona == PersonaId.Strongman && slot == AbilitySlot.Superego)
-            {
-                Vec2 anchorDirection = GetAimDirection();
-                System.Action anchor = GuardEffect(serial, () => ExecuteAnchor(definition, anchorDirection));
-                ScheduleTimedResolve(serial, activation.WindupSeconds, anchor);
                 return;
             }
 
@@ -773,18 +751,21 @@ namespace Ring.Flow
 
         // ---------------- 弹道 ----------------
 
-        private void SpawnProjectiles(AbilityDefinition definition, AbilitySlot slot, Vec2 direction)
+        private void SpawnProjectiles(AbilityDefinition definition, AbilitySlot slot, Vec2 direction,
+            float rangeOverrideCells = 0f)
         {
-            // 防御性兜底：普攻任何情况下都不允许生成飞行物（见 ResolveBasicAttack 顶部说明）。
-            // 技能槽的弹道（投矛 / 破甲重箭 / 时钟飞刃）仍然走这里。
-            if (slot == AbilitySlot.BasicAttack)
-            {
-                return;
-            }
-
+            // 普攻只在精灵游侠造型下走到这里（近战人设在 ResolveBasicAttack 里已走瞬时判定），
+            // 技能槽的弹道（投矛 / 破甲重箭 / 时钟飞刃）与之共用同一套生成逻辑。
             Vec2 origin = ToVec2(transform.position);
             float width = definition.AreaWidthCells > 0f ? definition.AreaWidthCells : 0.5f;
             float distance = definition.RangeCells > 0f ? definition.RangeCells : Mathf.Max(1f, definition.AreaLengthCells);
+
+            // 平A 的射程还会被卡牌/姿态抬高（DerivedAbilityStats.AttackRangeCells）；
+            // 弹道必须跟着变，否则箭会在 8 格外凭空消失。
+            if (rangeOverrideCells > distance)
+            {
+                distance = rangeOverrideCells;
+            }
             int tags = (slot == AbilitySlot.BasicAttack ? DamageTags.BasicAttack : DamageTags.Skill)
                 | DamageTags.Projectile;
 
@@ -1169,7 +1150,7 @@ namespace Ring.Flow
             moveDone = true;
             tryResolve();
 
-            // 动画命中帧可能晚于位移结束（例如力士冲刺的最后一帧）；等它，但加硬上限防卡死。
+            // 动画命中帧可能晚于位移结束（例如冲刺的最后一帧）；等它，但加硬上限防卡死。
             float timeout = 0.8f;
             while (!resolved && timeout > 0f && serial == castSerial)
             {
@@ -1198,15 +1179,6 @@ namespace Ring.Flow
             Vec2 center = start + direction * (travelled * 0.5f);
             shape.Query(center, direction, targetBuffer, hitBuffer, instance.Id);
             bool anyHit = false;
-            if (definition.Persona == PersonaId.Strongman && hitBuffer.Count > 1)
-            {
-                int nearest = shape.QueryFirst(center, direction, targetBuffer, instance.Id);
-                hitBuffer.Clear();
-                if (nearest >= 0)
-                {
-                    hitBuffer.Add(nearest);
-                }
-            }
 
             for (int i = 0; i < hitBuffer.Count; i++)
             {
@@ -1218,14 +1190,9 @@ namespace Ring.Flow
 
                 anyHit = true;
                 Vec2 victimPosition = ToVec2(victim.transform.position);
-                float hitDistance = Vec2.Dot(victimPosition - start, direction);
                 float damage = definition.Damage;
                 float knockback = definition.KnockbackCells;
                 float stun = definition.StunSeconds;
-                if (definition.Persona == PersonaId.Strongman)
-                {
-                    ResolveStrongmanDashTier(hitDistance, out damage, out knockback, out stun);
-                }
 
                 DamageResult result = victim.TakeDamage(new DamageRequest
                 {
@@ -1249,164 +1216,12 @@ namespace Ring.Flow
                 {
                     victim.ApplyStun(stun, definition.StunResistanceSeconds);
                 }
-
-                if (definition.Persona == PersonaId.Strongman)
-                {
-                    // 崩进冲撞：命中首个目标即停。
-                    break;
-                }
             }
 
-            if (definition.Persona == PersonaId.Strongman && !anyHit)
+            if (!anyHit && logCasts)
             {
-                // 未命中：0.3s 收势硬直（用不可行动状态表达）。
-                instance.ApplyStun(0.3f, 0f);
+                Debug.Log("[技能] " + definition.AbilityName + " 冲刺未命中", this);
             }
-        }
-
-        /// <summary>力士崩进冲撞的分段表：1/2/3/4/5 格对应不同伤害、击退与眩晕。</summary>
-        private static void ResolveStrongmanDashTier(float distance, out float damage, out float knockback,
-            out float stun)
-        {
-            if (distance <= 1f)
-            {
-                damage = 4f;
-                knockback = 1f;
-                stun = 0f;
-            }
-            else if (distance <= 2f)
-            {
-                damage = 5f;
-                knockback = 1.5f;
-                stun = 0f;
-            }
-            else if (distance <= 3f)
-            {
-                damage = 6f;
-                knockback = 2f;
-                stun = 0f;
-            }
-            else if (distance <= 4f)
-            {
-                damage = 8f;
-                knockback = 0.5f;
-                stun = 0.6f;
-            }
-            else
-            {
-                damage = 10f;
-                knockback = 0f;
-                stun = 1f;
-            }
-        }
-
-        // ---------------- 虚手锚定 ----------------
-
-        private void ExecuteAnchor(AbilityDefinition definition, Vec2 direction)
-        {
-            Vec2 origin = ToVec2(transform.position);
-            float width = Mathf.Max(0.5f, definition.AreaWidthCells);
-            float length = Mathf.Max(1f, definition.AreaLengthCells > 0f
-                ? definition.AreaLengthCells
-                : definition.RangeCells);
-            length = ClampLineToWalls(origin, direction, length);
-
-            HitShape shape = HitShape.Line(length, width);
-            BuildTargetInfos();
-            int targetId = shape.QueryFirst(origin, direction, targetBuffer, instance.Id);
-            if (targetId < 0)
-            {
-                if (logCasts)
-                {
-                    Debug.Log("[技能] 虚手锚定未命中", this);
-                }
-
-                return;
-            }
-
-            CharacterInstance victim = FindInstance(targetId);
-            if (victim == null || victim.IsDead)
-            {
-                return;
-            }
-
-            Vec2 victimPosition = ToVec2(victim.transform.position);
-            DamageResult result = victim.TakeDamage(new DamageRequest
-            {
-                AttackerId = instance.Id,
-                OutgoingMultiplier = instance.Derived.DamageDealtMultiplier,
-                TargetId = victim.Id,
-                RawDamage = definition.Damage,
-                Tags = DamageTags.Skill,
-                Direction = direction,
-                HitPoint = victimPosition,
-                Source = definition.AbilityName
-            });
-
-            if (!HitLanded(result))
-            {
-                return;
-            }
-
-            if (!result.Killed)
-            {
-                instance.NotifyDamageDealt();
-            }
-
-            StartCoroutine(AnchorPull(victim, 1f, Mathf.Max(0.1f, definition.RootSeconds)));
-        }
-
-        private IEnumerator AnchorPull(CharacterInstance victim, float delay, float rootSeconds)
-        {
-            if (delay > 0f)
-            {
-                yield return new WaitForSeconds(delay);
-            }
-
-            if (victim == null || victim.IsDead)
-            {
-                yield break;
-            }
-
-            CombatBody targetBody = victim.Body;
-            if (targetBody != null)
-            {
-                targetBody.PullTo(ToVec2(transform.position), 10f, 1.2f);
-                float timeout = 1.2f;
-                while (timeout > 0f && targetBody != null && targetBody.IsPulling)
-                {
-                    timeout -= Time.deltaTime;
-                    yield return null;
-                }
-            }
-
-            if (victim != null && !victim.IsDead)
-            {
-                victim.ApplyRoot(rootSeconds);
-            }
-        }
-
-        private float ClampLineToWalls(Vec2 origin, Vec2 direction, float maxLength)
-        {
-            if (body == null || body.Walls == null || body.Walls.Count == 0)
-            {
-                return maxLength;
-            }
-
-            const float step = 0.2f;
-            Vec2 previous = origin;
-            for (float distance = step; distance <= maxLength + 0.001f; distance += step)
-            {
-                Vec2 next = origin + direction * distance;
-                if (MotionSolver.Blocked(previous, next, 0.2f, body.Walls))
-                {
-                    return Mathf.Max(0f, distance - step);
-                }
-
-                previous = next;
-            }
-
-            return maxLength;
         }
 
         // ---------------- 平A ----------------
@@ -1460,12 +1275,6 @@ namespace Ring.Flow
                 return true;
             }
 
-            StrongmanSpriteAnimation strongman = StrongmanAnimation;
-            if (strongman != null && strongman.PlayPunch(resolve))
-            {
-                return true;
-            }
-
             // 斯巴达长矛突刺：6 帧 15fps，命中帧 3 = 0.200s，正好是规格里的前摇 0.2s。
             SpartanSpriteAnimation spartan = SpartanAnimation;
             if (spartan != null && spartan.PlayThrust(resolve))
@@ -1491,10 +1300,22 @@ namespace Ring.Flow
                 return;
             }
 
-            // 平A 一律不生成飞行物（2026-11-28 策划确认：以前远距离人设的普攻会射出
-            // 一个白点/箭，判定方向还带竖直分量，看上去就是「发了个东西往斜上方飘」）。
-            // 现在改成「动画命中帧 + 沿朝向的瞬时判定」：伤害立刻落在目标身上，
-            // 场上不再残留任何独立弹道物体；技能槽的弹道（投矛/重箭/飞刃）保持不变。
+            // 近战平A 不生成飞行物：动画命中帧一响就按朝向做瞬时判定，伤害立刻落在目标身上。
+            // （2026-11-28 曾把**所有**人设的平A 都改成瞬时判定，连带把游侠的箭也删掉了。）
+            //
+            // 精灵游侠是唯一的远程平A 人设，箭必须重新走真实弹道：
+            // 撒放帧离弦 → 飞行 → 在首个目标处结算（见 HandleProjectileHit）。
+            // 判据用**施法者当前形象**（挂了 ElfRangerSpriteAnimation），不用技能归属，
+            // 否则玩家把游侠短弓装到剑士造型上时，又会退化成「所有角色都在射箭」。
+            if (RangerAnimation != null
+                && definition.ProjectileSpeed > 0f
+                && (definition.Shape == AbilityShape.Line || definition.Shape == AbilityShape.Fan))
+            {
+                SpawnProjectiles(definition, AbilitySlot.BasicAttack, aimedDirection,
+                    instance.Derived.AttackRangeCells);
+                return;
+            }
+
             DerivedAbilityStats derived = instance.Derived;
             CharacterInstance target = FindBasicAttackTarget(definition, aimedDirection,
                 Mathf.Max(0.5f, derived.AttackRangeCells));
@@ -1613,7 +1434,7 @@ namespace Ring.Flow
 
         /// <summary>
         /// 平A 选目标。技能表给近战平A 写的是「正前方 N 格长 × M 格宽矩形」
-        /// （斯巴达长矛是 2×1、剑客 1×2、力士 1×2），所以矩形/扇形必须按朝向选目标：
+        /// （斯巴达长矛是 2×1、剑客 1×2），所以矩形/扇形必须按朝向选目标：
         /// 只打正前方，挥空就是挥空，不能退化成「射程内最近的人」——
         /// 否则长矛会穿到身后，与技能表脱节。
         /// 没有形状信息（弹道类在更早的分支处理）时退回旧的「射程内最近单体」。
@@ -1622,8 +1443,9 @@ namespace Ring.Flow
             float rangeWorld)
         {
             HitShape shape = null;
-            // 平A 不再有飞行物：远程人设（游侠短弓 / 钟表飞刃）也要按 Line 形状
-            // 沿朝向做一次瞬时判定，否则会退化成「身边最近的人」，箭打到背后。
+            // 近战平A 按形状沿朝向做一次瞬时判定。远程平A（游侠短弓）已在
+            // ResolveBasicAttack 顶部的弹道分支里返回，走不到这里；
+            // 但 Line/Fan 仍然保留，供混装远程技能卡的近战造型按直线判定。
             if (definition.Shape == AbilityShape.Rect
                 || definition.Shape == AbilityShape.Line
                 || definition.Shape == AbilityShape.Fan)
@@ -1769,22 +1591,6 @@ namespace Ring.Flow
             }
         }
 
-        private void TickMeditation()
-        {
-            if (instance.Combat.Stance.CurrentId != CombatStances.Meditation)
-            {
-                meditationHealTimer = 0f;
-                return;
-            }
-
-            meditationHealTimer += Time.deltaTime;
-            while (meditationHealTimer >= 1f)
-            {
-                meditationHealTimer -= 1f;
-                instance.Heal(instance.Combat.Stance.WasHit ? 2f : 4f);
-            }
-        }
-
         private void SyncProjectileViews()
         {
             IReadOnlyList<ProjectileState> all = projectiles.All;
@@ -1796,15 +1602,23 @@ namespace Ring.Flow
                 {
                     view = ProjectileView.Create(transform, ProjectileColor(state.Spec), state.Spec.VisualSize);
 
-                    // 游侠的箭用 ElfRanger_Arrow_* 序列帧做弹道视觉（12 帧 30fps 循环）；
-                    // 其他人设的弹道保持默认白点。判定看技能所属人设而不是施法者造型：
-                    // 形象跟着特质走，游侠属性的玩家可能正顶着剑士的造型在放弓。
+                    // 游侠的箭用 ElfRanger_Arrow_* 序列帧做弹道视觉（12 帧 30fps 循环），
+                    // 其他人设的弹道保持默认白点。视觉看「这一发弹道属于谁」：
+                    // 来自游侠的弓（ArrowVisual）就画成箭，与施法者当前造型无关。
+                    // （普攻是否走弹道另由 ResolveBasicAttack 按施法者造型决定。）
                     if (state.Spec.ArrowVisual)
                     {
                         Sprite[] arrow = ArrowFrames();
                         if (arrow != null && arrow.Length > 0)
                         {
                             view.ApplyFrames(arrow, 30f, 1.25f, state.Spec.Direction.X < 0f);
+                            // 箭自带木杆/绿羽/灰箭头，染色会把原画压成一片淡黄，这里还原为原色。
+                            view.SetTint(Color.white);
+
+                            // 判定线在角色根节点（脚底），视觉抬到胸口并沿朝向挪出半个箭身，
+                            // 让箭看起来是从手里射出去的，而不是贴地滑行。判定不变。
+                            float side = state.Spec.Direction.X < 0f ? -1f : 1f;
+                            view.SetVisualOffset(new Vector2(side * 0.45f, 1.0f));
                         }
                     }
 
@@ -1897,19 +1711,6 @@ namespace Ring.Flow
             }
         }
 
-        private StrongmanSpriteAnimation StrongmanAnimation
-        {
-            get
-            {
-                if (strongmanAnimation == null)
-                {
-                    strongmanAnimation = GetComponentInChildren<StrongmanSpriteAnimation>();
-                }
-
-                return strongmanAnimation;
-            }
-        }
-
         private SpartanSpriteAnimation SpartanAnimation
         {
             get
@@ -1971,20 +1772,14 @@ namespace Ring.Flow
         /// 用「施法者自己」的序列帧播一次攻击表现，命中帧再回调结算。
         ///
         /// 关键点：动画按**施法者**选，不按技能的来源人设选。
-        /// 拆卡混装是本作核心机制——剑客完全可以装着力士的本我技能，
-        /// 若这里按 definition.Persona 选动画，剑客放力士技能就一套动作都没有，
+        /// 拆卡混装是本作核心机制——剑客完全可以装着别人的本我技能，
+        /// 若这里按 definition.Persona 选动画，剑客放别人的技能就一套动作都没有，
         /// 玩家只看到血条掉了、人没动，表现为「技能没反应」。
         /// </summary>
         private bool TryPlayCasterAction(System.Action onImpact)
         {
             SwordsmanSpriteAnimation swordsman = SwordAnimation;
             if (swordsman != null && swordsman.PlayAttack(onImpact))
-            {
-                return true;
-            }
-
-            StrongmanSpriteAnimation strongman = StrongmanAnimation;
-            if (strongman != null && strongman.PlayPunch(onImpact))
             {
                 return true;
             }
@@ -2012,12 +1807,6 @@ namespace Ring.Flow
         {
             SwordsmanSpriteAnimation swordsman = SwordAnimation;
             if (swordsman != null && swordsman.PlayDash(onImpact))
-            {
-                return true;
-            }
-
-            StrongmanSpriteAnimation strongman = StrongmanAnimation;
-            if (strongman != null && strongman.PlayDash(onImpact))
             {
                 return true;
             }

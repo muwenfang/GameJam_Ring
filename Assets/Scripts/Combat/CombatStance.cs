@@ -2,7 +2,7 @@ using System;
 
 namespace Ring.Combat
 {
-    /// <summary>姿态配置：举盾 / 狂战 / 调息，以及狂战结束后的重新装备硬直。</summary>
+    /// <summary>姿态配置：举盾 / 狂战，以及狂战结束后的重新装备硬直。</summary>
     public sealed class CombatStanceSpec
     {
         public string Id = string.Empty;
@@ -26,9 +26,6 @@ namespace Ring.Combat
 
         public string EndLagStanceId = string.Empty;
         public float EndLagDuration;
-        public bool ShieldOnPerfectEnd;
-        public float PerfectShieldAmount;
-        public float PerfectShieldSeconds;
 
         public CombatStanceSpec Clone()
         {
@@ -53,7 +50,6 @@ namespace Ring.Combat
         public const string ShieldWall = "spartan.shield_wall";
         public const string Berserk = "spartan.berserk";
         public const string BerserkRecovery = "spartan.berserk_recovery";
-        public const string Meditation = "strongman.meditation";
 
         private static readonly CombatStanceSpec ShieldWallSpec = new CombatStanceSpec
         {
@@ -90,21 +86,6 @@ namespace Ring.Combat
             DisableAllSkills = true
         };
 
-        private static readonly CombatStanceSpec MeditationSpec = new CombatStanceSpec
-        {
-            Id = Meditation,
-            DisplayName = "沉腰调息",
-            Duration = 2f,
-            MoveSpeedMultiplier = 0.5f,
-            DamageTakenMultiplier = 0.75f,
-            DisableBasicAttack = true,
-            DisableAllSkills = true,
-            KnockbackImmune = true,
-            ShieldOnPerfectEnd = true,
-            PerfectShieldAmount = 8f,
-            PerfectShieldSeconds = 3f
-        };
-
         public static CombatStanceSpec Get(string id)
         {
             switch (id)
@@ -115,8 +96,6 @@ namespace Ring.Combat
                     return BerserkSpec.Clone();
                 case BerserkRecovery:
                     return BerserkRecoverySpec.Clone();
-                case Meditation:
-                    return MeditationSpec.Clone();
                 default:
                     return null;
             }

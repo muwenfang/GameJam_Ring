@@ -31,7 +31,7 @@ namespace Ring.Abilities
     }
 
     /// <summary>
-    /// 一条能力的完整数值定义。30 条（6 人设 × 5 槽）的默认值在 <see cref="AbilityCatalog"/>，
+    /// 一条能力的完整数值定义。25 条（5 人设 × 5 槽）的默认值在 <see cref="AbilityCatalog"/>，
     /// 这里只负责存数据、自检与摘要，不含任何运行时状态。
     ///
     /// 数值约定（避免用 nullable 造成 YAML 难读）：
@@ -434,7 +434,7 @@ namespace Ring.Abilities
 
             if (StunSeconds > 0f && StunResistanceSeconds <= 0f)
             {
-                report.Info(context, "有眩晕但没有眩晕抗性时长（文档里力士的眩晕带 1.5s 抗性）。");
+                report.Info(context, "有眩晕但没有眩晕抗性时长。");
             }
 
             if (Shape == AbilityShape.Fan && SpreadDegrees <= 0f)

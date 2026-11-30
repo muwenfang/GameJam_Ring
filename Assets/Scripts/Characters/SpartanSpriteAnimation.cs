@@ -6,24 +6,23 @@ using UnityEngine;
 namespace Ring.Characters
 {
     /// <summary>
-    /// 斯巴达战士序列帧表现：Idle（半举盾）/ Thrust（长矛突刺）/ Sweep（战阵横扫）
-    /// / Shield（绝对防御：抬盾 → 保持 → 收盾）。
+    /// 斯巴达战士序列帧表现：Idle / Thrust（长矛突刺）/ Sweep（战阵横扫）
+    /// / Shield（绝对防御：抬盾 → 保持 → 收盾）/ Jump（跳跃）/ Dodge（闪避）。
     ///
-    /// 素材来自 Assets/Resources/Spartan，目前只有三套动作帧：
-    /// Thrust_00~05（6 帧，画布 234×230）、Sweep_00~06（7 帧，217×215）、
-    /// Shield_00~05（6 帧，213×247）。按 alpha 包围盒实测「脚底到 Sprite 中心」的
-    /// 像素距离分别为 114 / 106.5 / 121.5（PPU = 100）；若统一按中心摆放，切换动作时
-    /// 脚底最多跳 15 px。本组件按「脚底锚定」为每套换算局部偏移，脚底恒在 transform 原点。
+    /// 素材来自 <c>Assets/Resources/Spartan/ImportedFrames</c>（**彩色新版**，
+    /// 2026-11-30 起不再使用根目录下那套黑白灰阶帧）：
+    /// 统一画布 1536×1536、PPU 780、pivot (0.5, 0.0625)。pivot 已落在脚底，
+    /// 因此脚底偏移恒为 0；角色世界高度 1180/780 ≈ 1.51，乘 0.78 与其他人设同量级。
     ///
-    /// 素材没有 Run / Idle 专用帧，因此：
-    /// - Idle 取 Shield_00（半举盾）——正好对应特质「半举盾姿态」；
-    /// - 移动时保持该姿态（不虚构跑步摆腿）；
-    /// - 若日后补进 Run_*.png，本组件会自动识别并循环播放，无需改代码。
+    /// 帧数与节奏（统一 12fps，跳跃 15fps）：
+    /// Idle 1 帧 / Thrust 4 帧（命中帧 2 = 0.167s）/ Sweep 6 帧（命中帧 3 = 0.25s）
+    /// / Shield 3 帧（抬盾 0.25s，收盾倒序）/ JumpSheet 7 帧（0.467s，对齐跳跃时长 0.45s）
+    /// / Fall 3 帧（0.25s，闪避位移时长）。
     ///
-    /// 帧序与 Assets/Animations/Spartan 下五个 .anim 剪辑一一对应：
-    /// Idle 单帧 / Thrust 6 帧 15fps（命中帧 3 = 0.200s，正好是规格的前摇 0.2s）
-    /// / Sweep 7 帧 12fps（命中帧 3 = 0.250s，弧光帧）
-    /// / Shield 6 帧 12fps（0.5s 抬盾，末帧为完全举盾）/ ShieldHold 单帧。
+    /// 素材没有 Run / 专用闪避帧，因此：
+    /// - 移动时保持 Idle 站姿（不虚构跑步摆腿）；
+    /// - 闪避用 Fall 的腾空收腿姿态顶替（正好 0.25s）；
+    /// - 若日后补进 Run_*.png / Dodge_*.png，本组件按前缀自动识别。
     ///
     /// 伤害判定由 AbilityCaster 以回调传入，在命中帧触发；动作被打断或播完时兜底补发，
     /// 保证「连点攻击」不会因协程被 StopCoroutine 而凭空丢伤害。
@@ -32,53 +31,73 @@ namespace Ring.Characters
     [AddComponentMenu("钟声/斯巴达序列帧 SpartanSpriteAnimation")]
     public sealed class SpartanSpriteAnimation : MonoBehaviour
     {
-        private const string ResourceFolder = "Spartan";
-        private const float PixelsPerUnit = 100f;
+        private const string ResourceFolder = "Spartan/ImportedFrames";
+        private const float PixelsPerUnit = 780f;
+        private const string IdlePrefix = "Spartan_Idle_";
+        private const string ThrustPrefix = "Spartan_Thrust_";
+        private const string SweepPrefix = "Spartan_Sweep_";
+        private const string ShieldPrefix = "Spartan_Shield_";
+        private const string RunPrefix = "Spartan_Run_";
+        private const string JumpPrefix = "Spartan_Jump_";
+        private const string JumpSheetPrefix = "Spartan_JumpSheet_";
+        private const string FallPrefix = "Spartan_Fall_";
+        private const string DodgePrefix = "Spartan_Dodge_";
+
 
         [Header("渲染目标")]
         [Tooltip("留空时自动取本物体（或子物体）上的 SpriteRenderer。")]
         [SerializeField] private SpriteRenderer targetRenderer;
 
         [Header("帧率（与 .anim 剪辑一致）")]
-        [Tooltip("突刺 6 帧 15fps = 0.4s；命中帧 3 = 0.2s，对应规格的前摇 0.2s。")]
-        [SerializeField, Min(1f)] private float thrustFps = 15f;
-        [Tooltip("横扫 7 帧 12fps = 0.583s；命中帧 3 = 0.25s，对应蓄力后的弧光帧。")]
+        [Tooltip("突刺 4 帧 12fps = 0.333s；命中帧 2 = 0.167s，接进规格前摇 0.2s。")]
+        [SerializeField, Min(1f)] private float thrustFps = 12f;
+        [Tooltip("横扫 6 帧 12fps = 0.5s；命中帧 3 = 0.25s，对应弧光帧。")]
         [SerializeField, Min(1f)] private float sweepFps = 12f;
-        [Tooltip("举盾 6 帧 12fps = 0.5s 抬满；收盾按同一帧率倒序播回。")]
+        [Tooltip("举盾 3 帧 12fps = 0.25s 抬满；收盾按同一帧率倒序播回。")]
         [SerializeField, Min(1f)] private float shieldFps = 12f;
-        [Tooltip("仅在存在 Run_*.png 时生效。")]
+        [Tooltip("跳跃 7 帧 15fps = 0.467s，对齐 CombatBody 的 0.45s 滞空。")]
+        [SerializeField, Min(1f)] private float jumpFps = 15f;
+        [Tooltip("闪避 3 帧 12fps = 0.25s，对齐闪避位移时长。")]
+        [SerializeField, Min(1f)] private float dodgeFps = 12f;
+        [Tooltip("仅在存在 Spartan_Run_*.png 时生效。")]
         [SerializeField, Min(1f)] private float runFps = 10f;
 
-        [Header("脚底对齐（像素；PPU = 100，实测 alpha 包围盒）")]
-        [SerializeField] private float idleFeetOffsetPixels = 121.5f;
-        [SerializeField] private float thrustFeetOffsetPixels = 114f;
-        [SerializeField] private float sweepFeetOffsetPixels = 106.5f;
-        [SerializeField] private float shieldFeetOffsetPixels = 121.5f;
-        [SerializeField] private float runFeetOffsetPixels = 121.5f;
+        [Header("脚底对齐（像素；PPU = 780，pivot 已在脚底）")]
+        [Tooltip("新版素材 pivot = (0.5, 0.0625)，alpha 实测脚底正好落在 pivot 上，默认全 0。")]
+        [SerializeField] private float idleFeetOffsetPixels;
+        [SerializeField] private float thrustFeetOffsetPixels;
+        [SerializeField] private float sweepFeetOffsetPixels;
+        [SerializeField] private float shieldFeetOffsetPixels;
+        [SerializeField] private float runFeetOffsetPixels;
+        [SerializeField] private float jumpFeetOffsetPixels;
+        [SerializeField] private float dodgeFeetOffsetPixels;
 
         [Header("显示尺寸")]
-        [Tooltip("整体缩放。三套素材人物像素高度中位数 149/154/171，0.78 与其他人设量级接近。")]
+        [Tooltip("整体缩放。新版人物高 1180px / PPU 780 ≈ 1.51 世界单位，0.78 后约 1.18，与旧版视觉高度一致。")]
         [SerializeField, Min(0.01f)] private float visualScale = 0.78f;
         [Tooltip("逐套微调倍率，默认全 1 保持统一缩放。")]
         [SerializeField, Min(0.01f)] private float thrustScaleMultiplier = 1f;
         [SerializeField, Min(0.01f)] private float sweepScaleMultiplier = 1f;
         [SerializeField, Min(0.01f)] private float shieldScaleMultiplier = 1f;
+        [SerializeField, Min(0.01f)] private float jumpScaleMultiplier = 1f;
 
         [Header("命中帧（与 .anim 一致）")]
-        [Tooltip("突刺结算伤害的帧下标；3 / 15fps = 0.200s，对应规格前摇 0.2s。")]
-        [SerializeField, Min(0)] private int thrustImpactFrameIndex = 3;
-        [Tooltip("横扫结算伤害的帧下标；3 / 12fps = 0.250s，对应弧光帧。")]
+        [Tooltip("突刺结算伤害的帧下标；2 / 12fps = 0.167s，长矛刺到最前那一帧。")]
+        [SerializeField, Min(0)] private int thrustImpactFrameIndex = 2;
+        [Tooltip("横扫结算伤害的帧下标；3 / 12fps = 0.25s，矛平扫 + 速度线的弧光帧。")]
         [SerializeField, Min(0)] private int sweepImpactFrameIndex = 3;
 
         [Header("AnimationClip 绑定（Inspector 拖入）")]
-        [Tooltip("把 Assets/Animations/Spartan/ 下的五个 .anim 拖到这里，即完成资产的显式绑定与一致性校验。运行时切帧仍读 Resources/Spartan，字段不参与播放；若要改用 Animator，见 Docs/17 第七节。")]
+        [Tooltip("把 Assets/Animations/Spartan/Imported/ 下的 .anim 拖到这里，即完成资产的显式绑定与一致性校验。运行时切帧仍读 Resources/Spartan/ImportedFrames，字段不参与播放；若要改用 Animator，见 Docs/17 第七节。")]
         [SerializeField] private AnimationClip idleClip;
         [SerializeField] private AnimationClip thrustClip;
         [SerializeField] private AnimationClip sweepClip;
         [SerializeField] private AnimationClip shieldClip;
         [SerializeField] private AnimationClip shieldHoldClip;
+        [SerializeField] private AnimationClip jumpClip;
+        [SerializeField] private AnimationClip dodgeClip;
 
-        private Sprite[] thrust, sweep, shield, idle, run;
+        private Sprite[] thrust, sweep, shield, idle, run, jumpSheet, jumpFallback, dodge;
         private Coroutine action;
         private Action pendingImpact;
         private bool impactFired;
@@ -99,26 +118,30 @@ namespace Ring.Characters
         /// <summary>当前实际渲染器，供外部取 flipX / sortingOrder。</summary>
         public SpriteRenderer Renderer => targetRenderer;
 
-        /// <summary>是否有单次动作（突刺 / 横扫 / 举盾）正在播放。</summary>
+        /// <summary>是否有单次动作（突刺 / 横扫 / 举盾 / 跳跃 / 闪避）正在播放。</summary>
         public bool IsActing => action != null;
         public bool IsThrusting => action != null && activeAction == "thrust";
         public bool IsSweeping => action != null && activeAction == "sweep";
         public bool IsShielding => action != null && activeAction == "shield";
+        public bool IsJumping => action != null && activeAction == "jump";
+        public bool IsDodging => action != null && activeAction == "dodge";
         public bool IsMoving => moving;
 
         /// <summary>是否已经抬满盾（等价于「绝对防御」正在生效的表现）。</summary>
         public bool IsShieldRaised { get; private set; }
 
-        /// <summary>五个 AnimationClip 是否都已在 Inspector 绑定（仅状态查询，不影响运行时切帧）。</summary>
+        /// <summary>七个 AnimationClip 是否都已在 Inspector 绑定（仅状态查询，不影响运行时切帧）。</summary>
         public bool ClipsBound => idleClip != null && thrustClip != null && sweepClip != null
-                                  && shieldClip != null && shieldHoldClip != null;
+                                  && shieldClip != null && shieldHoldClip != null
+                                  && jumpClip != null && dodgeClip != null;
 
-        /// <summary>列出五个剪辑的绑定状态，便于核对「斯巴达动画是否已绑定」。</summary>
+        /// <summary>列出剪辑的绑定状态，便于核对「斯巴达动画是否已绑定」。</summary>
         public string DescribeClipBindings()
         {
             return "Idle=" + ClipName(idleClip) + " / Thrust=" + ClipName(thrustClip)
                  + " / Sweep=" + ClipName(sweepClip) + " / Shield=" + ClipName(shieldClip)
-                 + " / ShieldHold=" + ClipName(shieldHoldClip);
+                 + " / ShieldHold=" + ClipName(shieldHoldClip) + " / Jump=" + ClipName(jumpClip)
+                 + " / Dodge=" + ClipName(dodgeClip);
         }
 
         [ContextMenu("校验 AnimationClip 绑定")]
@@ -165,8 +188,8 @@ namespace Ring.Characters
         }
 
         /// <summary>
-        /// 由 PlayerMotor 调用：true 表示在移动，false 回到半举盾待机。
-        /// 素材没有跑步循环，移动时保持半举盾姿态；日后补 Run_*.png 会自动切换。
+        /// 由 PlayerMotor 调用：true 表示在移动，false 回到 Idle 站姿。
+        /// 新版素材没有跑步循环，移动时保持站姿；日后补 Spartan_Run_*.png 会自动切换。
         /// </summary>
         public void SetMoving(bool value)
         {
@@ -216,7 +239,33 @@ namespace Ring.Characters
         }
 
         /// <summary>
-        /// 「绝对防御」：抬盾（0.5s）→ 保持 <paramref name="holdSeconds"/> 秒（可被
+        /// 跳跃：优先用 7 帧的 JumpSheet（下蹲 → 起跳 → 腾空 → 落地），
+        /// 缺失时退回 2 帧的 Jump。15fps 播完约 0.467s，对齐 CombatBody 的 0.45s 滞空。
+        /// 幂等：连按跳跃不会把分镜重置回第一帧。
+        /// </summary>
+        public bool PlayJump()
+        {
+            if (action != null && activeAction == "jump")
+            {
+                return true;
+            }
+
+            Sprite[] frames = jumpSheet != null && jumpSheet.Length > 0 ? jumpSheet : jumpFallback;
+            return Play(frames, null, int.MaxValue, jumpFeetOffsetPixels,
+                        jumpScaleMultiplier, jumpFps, "jump");
+        }
+
+        /// <summary>
+        /// 闪避：新版素材没有专用闪避帧，用 Fall 的腾空收腿姿态顶替，
+        /// 3 帧 12fps = 0.25s，与闪避位移时长一致。前后闪共用同一套帧（靠 flipX 区分）。
+        /// </summary>
+        public bool PlayDodge()
+        {
+            return Play(dodge, null, int.MaxValue, dodgeFeetOffsetPixels, 1f, dodgeFps, "dodge");
+        }
+
+        /// <summary>
+        /// 「绝对防御」：抬盾（3 帧 12fps = 0.25s）→ 保持 <paramref name="holdSeconds"/> 秒（可被
         /// <see cref="EndShield"/> 提前打断）→ 倒序收盾。onRaised 在完全举盾瞬间回调一次。
         /// 幂等：已在举盾时重复调用直接返回 true，避免姿态被重置。
         /// </summary>
@@ -503,11 +552,13 @@ namespace Ring.Characters
             CheckClip("Sweep", sweepClip, sweep, verbose);
             CheckClip("Shield", shieldClip, shield, verbose);
             CheckClip("ShieldHold", shieldHoldClip, 1, verbose);
+            CheckClip("Jump", jumpClip, jumpSheet, verbose);
+            CheckClip("Dodge", dodgeClip, dodge, verbose);
 
             if (verbose && !ClipsBound)
             {
-                Debug.LogWarning("[斯巴达动画] 五个 AnimationClip 尚未全部绑定：" + DescribeClipBindings()
-                                 + "。请在 Inspector 把 Assets/Animations/Spartan/*.anim 拖入对应字段。", this);
+                Debug.LogWarning("[斯巴达动画] AnimationClip 尚未全部绑定：" + DescribeClipBindings()
+                                 + "。请在 Inspector 把 Assets/Animations/Spartan/Imported/*.anim 拖入对应字段。", this);
             }
         }
 
@@ -548,23 +599,44 @@ namespace Ring.Characters
                 shield = Array.Empty<Sprite>();
                 idle = Array.Empty<Sprite>();
                 run = Array.Empty<Sprite>();
+                jumpSheet = Array.Empty<Sprite>();
+                jumpFallback = Array.Empty<Sprite>();
+                dodge = Array.Empty<Sprite>();
                 return;
             }
 
-            thrust = Filter(all, "Thrust_");
-            sweep = Filter(all, "Sweep_");
-            shield = Filter(all, "Shield_");
-            run = Filter(all, "Run_");
+            thrust = Filter(all, ThrustPrefix);
+            sweep = Filter(all, SweepPrefix);
+            shield = Filter(all, ShieldPrefix);
+            run = Filter(all, RunPrefix);
+            jumpSheet = Filter(all, JumpSheetPrefix);
+            jumpFallback = Filter(all, JumpPrefix);
 
-            // 没有专用 Idle 帧时退回 Shield_00（半举盾），对应特质描述的姿态。
-            Sprite[] idleFrames = Filter(all, "Idle_");
+            // 闪避优先用专用帧（Spartan_Dodge_*）；当前素材没有，退回 Fall 的腾空收腿姿态。
+            dodge = Filter(all, DodgePrefix);
+            if (dodge.Length == 0)
+            {
+                dodge = Filter(all, FallPrefix);
+            }
+
+            // 新版有专用 Idle 站姿；缺失时退回举盾首帧，至少不会变成空白。
+            Sprite[] idleFrames = Filter(all, IdlePrefix);
             idle = idleFrames.Length > 0
                 ? idleFrames
                 : (shield.Length > 0 ? new[] { shield[0] } : Array.Empty<Sprite>());
 
-            if (thrust.Length == 0) Debug.LogWarning("[斯巴达动画] 没有找到 Thrust_* 帧。", this);
-            if (sweep.Length == 0) Debug.LogWarning("[斯巴达动画] 没有找到 Sweep_* 帧。", this);
-            if (shield.Length == 0) Debug.LogWarning("[斯巴达动画] 没有找到 Shield_* 帧。", this);
+            if (thrust.Length == 0) Debug.LogWarning("[斯巴达动画] 没有找到 " + ThrustPrefix + "* 帧。", this);
+            if (sweep.Length == 0) Debug.LogWarning("[斯巴达动画] 没有找到 " + SweepPrefix + "* 帧。", this);
+            if (shield.Length == 0) Debug.LogWarning("[斯巴达动画] 没有找到 " + ShieldPrefix + "* 帧。", this);
+            if (jumpSheet.Length == 0 && jumpFallback.Length == 0)
+            {
+                Debug.LogWarning("[斯巴达动画] 没有找到跳跃帧（" + JumpSheetPrefix + "* / " + JumpPrefix + "*）。", this);
+            }
+
+            if (dodge.Length == 0)
+            {
+                Debug.LogWarning("[斯巴达动画] 没有找到 " + FallPrefix + "* 帧，闪避将保持当前帧。", this);
+            }
         }
 
         private static Sprite[] Filter(Sprite[] all, string prefix)

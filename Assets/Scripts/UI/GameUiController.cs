@@ -144,6 +144,11 @@ namespace Ring.UI
         [Tooltip("战斗 HUD（左右血条 + 状态栏 + 钟声倒计时/回合数）。留空时先在场景里找，找不到再运行时搭一套。")]
         private BattleHud battleHud;
 
+        [SerializeField]
+        [Tooltip("HUD 所在的根 Canvas（场景里名为 HudCanvas）；留空时从 battleHud 往上找。"
+            + "场景里这个 Canvas 常常存成未激活，只在激活 BattleHud 是画不出来的，所以显示 HUD 时要连它一起激活。")]
+        private Canvas hudCanvas;
+
         [Header("顶层画布（场景里手工搭，常驻激活 + 置顶）")]
         [SerializeField]
         [Tooltip("顶层 UI 画布（场景里名为 TopCanvas）。运行时强制保持激活、并把 Sorting Order 设为 "
@@ -207,6 +212,17 @@ namespace Ring.UI
         private float timeScaleBeforePause = 1f;
         private float refreshTimer;
 
+        /// <summary>HUD 的 Canvas 在场景里是否本来就没激活；回主菜单时按它还原，免得把用户摆好的初始状态改掉。</summary>
+        private bool hudCanvasWasActive;
+
+        /// <summary>结算（胜利 / 失败）时是否已经把时间冻住；幂等，重复 ApplyState 不会叠加。</summary>
+        private bool frozenByResult;
+
+        /// <summary>结算冻结期间是否压着游戏输入（要成对 Pop，别让输入一直处于屏蔽态）。</summary>
+        private bool inputSuspendedByResult;
+
+        private float timeScaleBeforeFreeze = 1f;
+
         private void Start()
         {
             if (gameFlow == null)
@@ -256,6 +272,7 @@ namespace Ring.UI
 
             // 暂停状态下被销毁（比如退出 Play），别把 Time.timeScale 留在 0。
             ClearPause();
+            UnfreezeFromResult();
         }
 
         private void Update()
@@ -317,6 +334,15 @@ namespace Ring.UI
             {
                 battleHud = FindObjectOfType<BattleHud>(true);
             }
+
+            // HUD 常常挂在 HudCanvas 下，而 HudCanvas 在场景里是存成未激活的（开局由代码打开）。
+            // 只激活 BattleHud 子物体画不出来：父 Canvas 关着，整棵子树既不渲染也不参与布局。
+            if (hudCanvas == null && battleHud != null)
+            {
+                hudCanvas = battleHud.GetComponentInParent<Canvas>(true);
+            }
+
+            hudCanvasWasActive = hudCanvas != null && hudCanvas.gameObject.activeSelf;
 
             if (battleCanvas == null)
             {
@@ -971,7 +997,7 @@ namespace Ring.UI
             }
         }
 
-        /// <summary>Esc / 暂停键：关着的则打开（主菜单除外），开着的则收起。</summary>
+        /// <summary>Esc / 暂停键：开着的收起；关着且正在对局时打开（主菜单、结算界面不打开）。</summary>
         private void HandleSettingsHotkey()
         {
             if (settingsPanel == null)
@@ -993,8 +1019,9 @@ namespace Ring.UI
                 return;
             }
 
-            // 主菜单上按 Esc 不做任何事（那里本来就有「设置」按钮）。
-            if (gameFlow != null && gameFlow.State == MatchState.MainMenu)
+            // 只在局内允许用 Esc 调出设置：主菜单上本来就有「设置」按钮，
+            // 结算时整局已经被冻住（timeScale = 0），这时候再弹设置只会挡住「再来一局 / 返回主菜单」。
+            if (gameFlow != null && !gameFlow.State.IsRunning())
             {
                 return;
             }
@@ -1277,9 +1304,13 @@ namespace Ring.UI
 
             // HUD 在整个局内（准备 / 收集 / 淘汰）一直显示；结算时按开关决定。
             bool showHud = (running || (finished && keepHudOnResult)) && showHudWithBattleCanvas;
-            if (hudRoot != null)
+            if (showHud)
             {
-                hudRoot.SetActive(showHud);
+                ShowHud();
+            }
+            else
+            {
+                HideHud();
             }
 
             if (resultRoot != null)
@@ -1314,12 +1345,119 @@ namespace Ring.UI
                 RefreshHud();
             }
 
+            // 结算即「停盘」：不管输赢，时间冻住、输入屏蔽，所有物体与角色都不再动。
+            // 回主菜单 / 再来一局时解冻（幂等，状态每帧对齐一次也没问题）。
+            if (finished)
+            {
+                FreezeForResult();
+            }
+            else
+            {
+                UnfreezeFromResult();
+            }
+
             if (logUi)
             {
                 Debug.Log("[界面] 切到 " + state + "：主菜单 " + (menu ? "显示" : "隐藏")
                     + "，战斗画布 " + (showBattle ? "显示" : "隐藏")
                     + "，HUD " + (showHud ? "显示" : "隐藏")
                     + "，结算 " + (finished ? "显示" : "隐藏") + "。", this);
+            }
+        }
+
+        // ---------- HUD 显隐 ----------
+
+        /// <summary>
+        /// 显示 HUD。必须连它所在的根 Canvas 一起激活：场景里 HudCanvas 通常存成未激活，
+        /// 只打开 BattleHud 子物体的话，父 Canvas 关着 —— 子物体既不渲染也不参与布局，
+        /// 表现就是「开局后 HUD 不见了」。
+        /// </summary>
+        private void ShowHud()
+        {
+            if (hudCanvas != null && !hudCanvas.gameObject.activeSelf)
+            {
+                hudCanvas.gameObject.SetActive(true);
+            }
+
+            if (hudRoot != null && !hudRoot.activeSelf)
+            {
+                hudRoot.SetActive(true);
+            }
+        }
+
+        /// <summary>隐藏 HUD；根 Canvas 若原本在场景里就是关着的，关回未激活，不改变用户摆好的初始状态。</summary>
+        private void HideHud()
+        {
+            if (hudRoot != null && hudRoot.activeSelf)
+            {
+                hudRoot.SetActive(false);
+            }
+
+            if (hudCanvas != null && !hudCanvasWasActive && hudCanvas.gameObject.activeSelf)
+            {
+                hudCanvas.gameObject.SetActive(false);
+            }
+        }
+
+        // ---------- 结算冻结 ----------
+
+        /// <summary>
+        /// 胜利 / 失败时把整局冻住：timeScale = 0（角色、动画、物理、AI 全部停），
+        /// 同时压住游戏输入（结算界面上的按钮仍可点，因为 uGUI 走的是非缩放时间）。
+        /// 先收掉设置 / 改键面板：它们各自也压着 timeScale，先让它们把时间还原，再统一冻在 0，
+        /// 否则会出现「冻结时存下的是 0、解冻后还是 0」。
+        /// </summary>
+        private void FreezeForResult()
+        {
+            if (frozenByResult)
+            {
+                return;
+            }
+
+            HideSettings();
+            CloseKeyBindings();
+
+            frozenByResult = true;
+            timeScaleBeforeFreeze = Time.timeScale > 0f ? Time.timeScale : 1f;
+            Time.timeScale = 0f;
+
+            GameInput input = GameInput.Instance;
+            if (input != null)
+            {
+                input.PushGameplaySuspension();
+                inputSuspendedByResult = true;
+            }
+
+            if (logUi)
+            {
+                Debug.Log("[界面] 对局结束：冻结时间（timeScale = 0）并屏蔽游戏输入。", this);
+            }
+        }
+
+        /// <summary>离开结算（返回主菜单 / 再来一局）时解冻。只还原到冻结前的流速，不硬写 1。</summary>
+        private void UnfreezeFromResult()
+        {
+            if (inputSuspendedByResult)
+            {
+                inputSuspendedByResult = false;
+                GameInput input = GameInput.Instance;
+                if (input != null)
+                {
+                    input.PopGameplaySuspension();
+                }
+            }
+
+            if (!frozenByResult)
+            {
+                return;
+            }
+
+            frozenByResult = false;
+            Time.timeScale = timeScaleBeforeFreeze <= 0f ? 1f : timeScaleBeforeFreeze;
+
+            if (logUi)
+            {
+                Debug.Log("[界面] 离开结算：恢复时间流速（timeScale = " + Time.timeScale + "）。", this);
             }
         }
 

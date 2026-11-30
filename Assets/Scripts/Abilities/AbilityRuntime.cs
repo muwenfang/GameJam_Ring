@@ -214,17 +214,9 @@ namespace Ring.Abilities
             HealthRegen
         }
 
-        private sealed class TargetCounter
-        {
-            public int Count;
-            public float LastHitTime;
-            public float ImmuneUntil;
-        }
-
         private readonly AbilityLoadout loadout;
         private readonly float[] cooldowns = new float[AbilitySlots.Count];
         private readonly List<TimedModifier> modifiers = new List<TimedModifier>(8);
-        private readonly Dictionary<int, TargetCounter> strikeCounters = new Dictionary<int, TargetCounter>(4);
         private readonly HealthSample[] timeline = new HealthSample[TimelineCapacity];
 
         private IAbilityStats stats;
@@ -335,9 +327,6 @@ namespace Ring.Abilities
         /// <summary>逆时触发（致死一击被撤销）。</summary>
         public event Action Rewound;
 
-        /// <summary>某目标被眩晕：(目标 id, 秒)。</summary>
-        public event Action<int, float> TargetStunned;
-
         /// <summary>某目标被击退：(目标 id, 格)。</summary>
         public event Action<int, float> TargetKnockedBack;
 
@@ -365,7 +354,6 @@ namespace Ring.Abilities
             }
 
             modifiers.Clear();
-            strikeCounters.Clear();
             swordIntentStacks = 0;
             swordIntentTimer = 0f;
             windGraceStacks = 0;
@@ -601,7 +589,7 @@ namespace Ring.Abilities
         }
 
         /// <summary>
-        /// 平A 命中一个目标 → 结算风之优雅/重箭、力量眩晕计数、过载损耗蓄势击退。
+        /// 平A 命中一个目标 → 结算风之优雅/重箭、过载损耗蓄势击退。
         /// 调用方按返回值处理伤害加成、击退与眩晕。
         /// </summary>
         public BasicAttackHitResult NotifyBasicAttackHit(int targetId)
@@ -610,9 +598,6 @@ namespace Ring.Abilities
             bool consumedHeavy = false;
             bool triggeredCharge = false;
             float knockback = 0f;
-            bool stunned = false;
-            float stunSeconds = 0f;
-            float stunResistance = 0f;
 
             AbilityDefinition rangerTrait;
             if (TryGetTraitDefinition(PersonaId.Ranger, out rangerTrait))
@@ -645,41 +630,9 @@ namespace Ring.Abilities
                 triggeredCharge = knockback > 0f;
             }
 
-            AbilityDefinition strongmanTrait;
-            if (TryGetTraitDefinition(PersonaId.Strongman, out strongmanTrait))
-            {
-                TargetCounter counter;
-                if (!strikeCounters.TryGetValue(targetId, out counter))
-                {
-                    counter = new TargetCounter();
-                    strikeCounters[targetId] = counter;
-                }
-
-                if (counter.ImmuneUntil <= time)
-                {
-                    counter.LastHitTime = time;
-                    counter.Count++;
-
-                    int required = Math.Max(1, strongmanTrait.RequiredHitsForTrigger);
-                    if (counter.Count >= required)
-                    {
-                        counter.Count = 0;
-                        stunned = true;
-                        stunSeconds = Math.Max(0f, strongmanTrait.StunSeconds);
-                        stunResistance = Math.Max(0f, strongmanTrait.StunResistanceSeconds);
-                        counter.ImmuneUntil = time + stunSeconds + stunResistance;
-                    }
-                }
-            }
-
             if (knockback > 0f && TargetKnockedBack != null)
             {
                 TargetKnockedBack(targetId, knockback);
-            }
-
-            if (stunned && TargetStunned != null)
-            {
-                TargetStunned(targetId, stunSeconds);
             }
 
             return new BasicAttackHitResult(
@@ -689,9 +642,9 @@ namespace Ring.Abilities
                 windGraceStacks,
                 triggeredCharge,
                 knockback,
-                stunned,
-                stunSeconds,
-                stunResistance);
+                false,
+                0f,
+                0f);
         }
 
         /// <summary>受到一次伤害 → 过载损耗的「受击 3 次蓄势」。</summary>
@@ -868,8 +821,6 @@ namespace Ring.Abilities
                 castCancelable = false;
             }
 
-            ExpireStrikeCounters();
-
             float regen = ComputeDerived().HealthRegenPerSecond;
             if (regen > 0f && currentHealth > 0f)
             {
@@ -883,47 +834,7 @@ namespace Ring.Abilities
             }
         }
 
-        private void ExpireStrikeCounters()
-        {
-            if (strikeCounters.Count == 0)
-            {
-                return;
-            }
-
-            AbilityDefinition trait;
-            TryGetTraitDefinition(PersonaId.Strongman, out trait);
-            float window = trait != null && trait.TriggerWindowSeconds > 0f ? trait.TriggerWindowSeconds : 1.5f;
-
-            List<int> expired = null;
-            foreach (KeyValuePair<int, TargetCounter> pair in strikeCounters)
-            {
-                TargetCounter counter = pair.Value;
-                if (counter.Count > 0 && time - counter.LastHitTime > window)
-                {
-                    counter.Count = 0;
-                }
-
-                if (counter.Count == 0 && counter.ImmuneUntil <= time)
-                {
-                    if (expired == null)
-                    {
-                        expired = new List<int>(2);
-                    }
-
-                    expired.Add(pair.Key);
-                }
-            }
-
-            if (expired != null)
-            {
-                for (int i = 0; i < expired.Count; i++)
-                {
-                    strikeCounters.Remove(expired[i]);
-                }
-            }
-        }
-
-        /// <summary>取走累计的治疗量（斯巴达韧性、沉腰调息等持续回复）。</summary>
+        /// <summary>取走累计的治疗量（斯巴达韧性等持续回复）。</summary>
         public float ConsumeRegen()
         {
             float value = regenAccumulator;

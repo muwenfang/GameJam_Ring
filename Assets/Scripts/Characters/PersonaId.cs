@@ -4,7 +4,7 @@ using System.Collections.Generic;
 namespace Ring.Characters
 {
     /// <summary>
-    /// 六个人设的稳定标识。
+    /// 五个人设的稳定标识。
     /// 顺序与设计文档《数据和结构》的表格一致；一旦有资产序列化了这些数值就不要调整顺序。
     /// </summary>
     public enum PersonaId
@@ -23,16 +23,13 @@ namespace Ring.Characters
 
         /// <summary>钟表师：时间系，回溯 / 减速 / 致死撤销。</summary>
         Clockmaker = 4,
-
-        /// <summary>力士：近战控制 / 击退 / 眩晕。</summary>
-        Strongman = 5,
     }
 
     /// <summary>人设枚举的遍历与显示辅助。</summary>
     public static class PersonaIds
     {
         /// <summary>人设总数。</summary>
-        public const int Count = 6;
+        public const int Count = 5;
 
         private static readonly PersonaId[] AllIds =
         {
@@ -41,7 +38,6 @@ namespace Ring.Characters
             PersonaId.Spartan,
             PersonaId.Ranger,
             PersonaId.Clockmaker,
-            PersonaId.Strongman,
         };
 
         private static readonly string[] ChineseNames =
@@ -51,7 +47,6 @@ namespace Ring.Characters
             "斯巴达战士",
             "精灵游侠",
             "钟表师",
-            "力士",
         };
 
         /// <summary>按文档顺序排列的全部人设。</summary>

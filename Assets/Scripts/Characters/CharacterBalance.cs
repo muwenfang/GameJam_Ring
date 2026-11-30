@@ -7,7 +7,7 @@ namespace Ring.Characters
     /// 人物数值的换算规则。文档只给了「结果」，这里把推导过程固化成可复用公式，
     /// 让 Inspector 里配置的数值始终能被校验。
     ///
-    /// 依据《数据和结构.txt》「六人设基础数值总表」：
+    /// 依据《数据和结构.txt》「五人设基础数值总表」：
     ///   减伤    = 防御 / 500        （70→14%，82→16.4%，120→24%，96→19.2%，90→18%）
     ///   移速    = 速度 * 0.03 格/s  （130→3.9，108→3.24，72→2.16，110→3.3，90→2.7）
     ///
@@ -88,7 +88,7 @@ namespace Ring.Characters
     }
 
     /// <summary>
-    /// 文档「六人设基础数值总表」的代码快照。
+    /// 文档「五人设基础数值总表」的代码快照。
     /// 只用于三件事：Inspector 校验、一键回填默认值、新人设资产生成。
     /// 运行时的一切读取都应该走 <see cref="CharacterBaseStats"/>，不要从这里读。
     /// </summary>
@@ -246,30 +246,6 @@ namespace Ring.Characters
                 BasicAttackSpreadDegrees = 0f,
                 BasicAttackReturns = true,
                 Notes = "飞刃折返前不能再次攻击；「逆时」致死回滚冷却 30 秒属于特质逻辑。",
-            },
-            new CharacterReferenceRow
-            {
-                Persona = PersonaId.Strongman,
-                DisplayName = "力士",
-                Positioning = "近战控制 / 击退 / 眩晕",
-                TraitName = "力量",
-                MaxHealth = 120f,
-                Defense = 90f,
-                DamageReduction = 0.18f,
-                Speed = 90f,
-                MoveSpeedCellsPerSecond = 2.7f,
-                AttackIntervalSeconds = 0.9f,
-                JumpHeightCells = 2f,
-                BasicAttackName = "出拳",
-                BasicAttackDamage = 3f,
-                BasicAttackWindupSeconds = 0.2f,
-                BasicAttackRangeCells = 1f,
-                BasicAttackWidthCells = 2f,
-                BasicAttackProjectileSpeed = 0f,
-                BasicAttackProjectileCount = 1,
-                BasicAttackSpreadDegrees = 0f,
-                BasicAttackReturns = false,
-                Notes = "每第 3 次命中同一目标的眩晕属于特质逻辑。",
             },
         };
 

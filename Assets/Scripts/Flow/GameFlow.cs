@@ -44,7 +44,7 @@ namespace Ring.Flow
 
         [Header("数值层（M1：改表不改码）")]
         [SerializeField]
-        [Tooltip("技能数值总表。拖入 Assets/Data/Abilities/AbilityTuning.asset 后，30 条技能数值、effectRefs 与 Q1 减伤决策改表即生效；留空则回退代码种子。")]
+        [Tooltip("技能数值总表。拖入 Assets/Data/Abilities/AbilityTuning.asset 后，25 条技能数值、effectRefs 与 Q1 减伤决策改表即生效；留空则回退代码种子。")]
         private AbilityTuningAsset abilityTuning;
 
         [Header("胜利条件（B14）")]
@@ -54,7 +54,7 @@ namespace Ring.Flow
 
         [Header("三场 1v1 与六区域")]
         [SerializeField]
-        [Tooltip("并行 1v1 场次数；文档为 3 场（6 人）。")]
+        [Tooltip("并行 1v1 场次数；文档为 3 场（5 人时其中一场轮空）。")]
         [Min(1)]
         private int battleCount = ArenaPlanGenerator.DefaultBattleCount;
 
@@ -329,7 +329,7 @@ namespace Ring.Flow
             }
         }
 
-        /// <summary>点击「开始游戏」：初始化 → 抽三区域 → 生成六人 → 三场 1v1 → 进入收集人设阶段。</summary>
+        /// <summary>点击「开始游戏」：初始化 → 抽三区域 → 生成五人 → 三场 1v1 → 进入收集人设阶段。</summary>
         public bool StartMatch()
         {
             ResolveDependencies();

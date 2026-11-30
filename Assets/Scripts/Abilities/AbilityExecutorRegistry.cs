@@ -495,7 +495,7 @@ namespace Ring.Abilities
     /// 反推出它用到了 13 类原语中的哪几类。
     ///
     /// 这一步让 Docs/04 第六节那张「13 类原语 → 字段映射」表从**文档说明**变成**可执行规则**：
-    /// 代码种子生成资产时自动为 30 条技能填好 effectRefs，策划在 Inspector 里再按需增删。
+    /// 代码种子生成资产时自动为 25 条技能填好 effectRefs，策划在 Inspector 里再按需增删。
     /// </summary>
     public static class AbilityEffectRefs
     {
@@ -590,7 +590,7 @@ namespace Ring.Abilities
 
             // 时间回滚 / 状态快照（逆时、回溯）：13 类原语里没有独立的「快照」类，
             // M3 侧统一登记为「姿态/状态切换」入口；真正的 3 秒生命快照与增益回滚
-            // 由 M2.5 / AbilityRuntime.TryConsumeLethalHit 负责。这样 30 条能力都有可解析的
+            // 由 M2.5 / AbilityRuntime.TryConsumeLethalHit 负责。这样 25 条能力都有可解析的
             // effectRefs，同时不会虚报「M3 已实现快照」。
             bool isRewind = !string.IsNullOrEmpty(d.Notes)
                 && (d.Notes.Contains("快照") || d.Notes.Contains("回滚")

@@ -13,7 +13,7 @@ namespace Ring.Abilities
     /// 数值真源已按 M1 验收标准「改表不改码」资产化：
     ///   · <c>Assets/Data/Abilities/AbilityTuning.asset</c> 是策划在 Inspector 里改的表，
     ///     启动时由 <c>AbilityTuningAsset.Apply()</c> 通过 <see cref="SetSource"/> 注入；
-    ///   · 本文件里 30 条 <c>BuildAll()</c> 降级为**代码种子**：只用于生成资产、离线测试、
+    ///   · 本文件里 25 条 <c>BuildAll()</c> 降级为**代码种子**：只用于生成资产、离线测试、
     ///     以及资产缺失时的确定性回退，不再是运行时真源；
     ///   · 所有既有 API（Get / TryGet / All / GetPersona / GetSlot / CollectIssues / ToOverview）
     ///     签名保持不变，因此离线回归与战斗层无需改动。
@@ -26,10 +26,10 @@ namespace Ring.Abilities
         /// <summary>一个人设的槽位数。</summary>
         public const int SlotsPerPersona = AbilitySlots.Count;
 
-        /// <summary>能力总数 = 6 人设 × 5 槽位。</summary>
-        public const int TotalCount = 30;
+        /// <summary>能力总数 = 5 人设 × 5 槽位。</summary>
+        public const int TotalCount = 25;
 
-        /// <summary>代码种子（30 条默认值）。只在生成资产 / 离线测试 / 缺资产回退时使用。</summary>
+        /// <summary>代码种子（25 条默认值）。只在生成资产 / 离线测试 / 缺资产回退时使用。</summary>
         private static readonly IAbilityCatalogSource Seed =
             new AbilityDefinitionListSource(BuildAll(), "代码种子");
 
@@ -77,7 +77,7 @@ namespace Ring.Abilities
             return list;
         }
 
-        /// <summary>全部 30 条，顺序为「人设 → 槽位」。</summary>
+        /// <summary>全部 25 条，顺序为「人设 → 槽位」。</summary>
         public static IReadOnlyList<AbilityDefinition> All
         {
             get { return current.All; }
@@ -229,7 +229,6 @@ namespace Ring.Abilities
             BuildSpartan(list);
             BuildRanger(list);
             BuildClockmaker(list);
-            BuildStrongman(list);
 
             return list.ToArray();
         }
@@ -580,80 +579,6 @@ namespace Ring.Abilities
                 d.MoveSpeedMultiplier = 0.6f;
                 d.AttackSpeedMultiplier = 0.6f;
                 d.Notes = "「动作速度」用一个统一倍率近似，具体到读条/起跳由战斗层乘算。";
-                list.Add(d);
-            }
-        }
-
-        /// <summary>⑥ 力士：近战控制、击退、眩晕。</summary>
-        private static void BuildStrongman(List<AbilityDefinition> list)
-        {
-            {
-                AbilityDefinition d = Define(PersonaId.Strongman, AbilitySlot.Trait, "力量",
-                    "对同一目标每累计第 3 次平A附带 1s 眩晕，计数清零；按目标独立计数，1.5s 未命中该目标清零；目标眩晕结束后获得 1.5s 眩晕抗性（免疫新眩晕）。",
-                    AbilityShape.None);
-                d.RequiredHitsForTrigger = 3;
-                d.StunSeconds = 1f;
-                d.TriggerWindowSeconds = 1.5f;
-                d.StunResistanceSeconds = 1.5f;
-                d.Notes = "计数必须按目标分开，不能用单一计数器。";
-                list.Add(d);
-            }
-
-            {
-                AbilityDefinition d = Define(PersonaId.Strongman, AbilitySlot.BasicAttack, "出拳",
-                    "前方 1 格长 × 2 格宽矩形；前摇 0.2s；伤害 3。",
-                    AbilityShape.Rect);
-                d.AreaLengthCells = 1f;
-                d.AreaWidthCells = 2f;
-                d.WindupSeconds = 0.2f;
-                d.Damage = 3f;
-                list.Add(d);
-            }
-
-            {
-                AbilityDefinition d = Define(PersonaId.Strongman, AbilitySlot.Id, "崩进冲撞",
-                    "前摇 0.25s 后直线冲刺 10 格/s、极限 5 格，判定 1×2，命中首个敌人即停；冲刺期霸体（免疫击退）但受伤正常；分段判定：1 格 4 伤+击退 1／2 格 5 伤+击退 1.5／3 格 6 伤+击退 2／4 格 8 伤+击退 0.5+眩晕 0.6s／5 格 10 伤+眩晕 1.0s；未命中跑满 5 格后 0.3s 硬直；CD 4s。",
-                    AbilityShape.Rect);
-                d.WindupSeconds = 0.25f;
-                d.DashCells = 5f;
-                d.DashSpeedCellsPerSecond = 10f;
-                d.AreaLengthCells = 1f;
-                d.AreaWidthCells = 2f;
-                d.Damage = 10f;
-                d.KnockbackCells = 2f;
-                d.StunSeconds = 1f;
-                d.CooldownSeconds = 4f;
-                d.Notes = "Damage/Knockback/Stun 记的是 5 格档位（最高一档）；1~4 格的分段表写在描述里，"
-                    + "战斗层按实际冲刺距离查表。";
-                list.Add(d);
-            }
-
-            {
-                AbilityDefinition d = Define(PersonaId.Strongman, AbilitySlot.Ego, "沉腰调息",
-                    "2s 调息：无法攻击、受伤 −25%、免疫击退；每 1s 结算一次（该段未受伤回 4，受伤回 2）；2s 全程未被攻击则额外 +8 护盾持续 3s（完美调息）；可提前结束但无护盾；CD 5s。",
-                    AbilityShape.Self);
-                d.CooldownSeconds = 5f;
-                d.DurationSeconds = 2f;
-                d.DamageTakenMultiplier = 0.75f;
-                d.HealPerSecond = 4f;
-                d.ShieldAmount = 8f;
-                d.ShieldSeconds = 3f;
-                d.CanCancelEarly = true;
-                d.Notes = "HealPerSecond 记的是「未受伤段」的 4 点；受伤段 2 点需要战斗层按段结算。";
-                list.Add(d);
-            }
-
-            {
-                AbilityDefinition d = Define(PersonaId.Strongman, AbilitySlot.Superego, "虚手锚定",
-                    "前摇 0.3s，前方 4 格长 × 2 格宽直线（遇墙在墙前停止），命中首个敌人 2 伤害并记为「锚点」；目标 1s 内可自由行动，1s 结束时被强制拉回锚点坐标并定身 0.5s；CD 5s。",
-                    AbilityShape.Line);
-                d.AreaLengthCells = 4f;
-                d.AreaWidthCells = 2f;
-                d.Damage = 2f;
-                d.WindupSeconds = 0.3f;
-                d.RootSeconds = 0.5f;
-                d.CooldownSeconds = 5f;
-                d.Notes = "「1s 后拉回锚点」是全局时间回调，由战斗层记录锚点坐标。";
                 list.Add(d);
             }
         }

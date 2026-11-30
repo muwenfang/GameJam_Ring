@@ -8,8 +8,8 @@ namespace Ring.Abilities
     /// <summary>
     /// 技能数值总表资产 —— M1「改表不改码」的落点。
     ///
-    /// 过去 30 条技能数值是 <see cref="AbilityCatalog"/> 里的静态代码常量，
-    /// 改一个数字要改 C# 并重新编译。本资产把 30 条定义（含 effectRefs）、
+    /// 过去 25 条技能数值是 <see cref="AbilityCatalog"/> 里的静态代码常量，
+    /// 改一个数字要改 C# 并重新编译。本资产把 25 条定义（含 effectRefs）、
     /// 以及 Q1 的 <see cref="BalanceDecision"/> 全部搬到 Inspector：
     ///   · 策划在 Inspector 里改数值 / 改效果组合 / 改减伤策略，保存即生效；
     ///   · <see cref="Apply"/> 把数据注入 <see cref="AbilityCatalog"/> 与
@@ -24,7 +24,7 @@ namespace Ring.Abilities
     {
         public const string DefaultAssetPath = "Assets/Data/Abilities/AbilityTuning.asset";
 
-        [Header("30 条能力数值（改完保存即生效，不需要改代码）")]
+        [Header("25 条能力数值（改完保存即生效，不需要改代码）")]
         [Tooltip("Definitions 里每条对应 (人设, 槽位)；EffectRefs 指向 13 类效果原语。")]
         [SerializeField] private AbilityTuningData data = new AbilityTuningData();
 
@@ -58,7 +58,7 @@ namespace Ring.Abilities
             AbilityTuningData snapshot = Data;
             if (!snapshot.IsComplete())
             {
-                Debug.LogWarning("[" + name + "] 数值表不完整（应为 30 条且覆盖全部 人设×槽位），"
+                Debug.LogWarning("[" + name + "] 数值表不完整（应为 25 条且覆盖全部 人设×槽位），"
                     + "已跳过注入并回退代码种子。请用菜单「钟声/数值层/从代码种子生成技能数值资产」修复。", this);
                 AbilityCatalog.ResetToSeed();
                 CharacterBalance.ResetToDefault();
@@ -69,7 +69,7 @@ namespace Ring.Abilities
             if (logOnApply)
             {
                 Debug.Log("[钟声] 数值层已注入：" + snapshot.SourceLabel
-                    + "（30 条能力｜" + (snapshot.Balance != null ? snapshot.Balance.ToSummary() : "Balance 为空")
+                    + "（25 条能力｜" + (snapshot.Balance != null ? snapshot.Balance.ToSummary() : "Balance 为空")
                     + "）｜来源：" + AbilityCatalog.SourceName, this);
             }
         }

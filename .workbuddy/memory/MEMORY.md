@@ -23,6 +23,11 @@
 - **复制体在 `MatchSpawner.EnsureClones` 里生成，必须早于 `StagePlan`**；`FindById` / `ApplyCellScale` / `RefreshLoadouts` 都要覆盖复制体。
 - **「追踪」会让一次死亡连响两声位置钟声**（死亡钟声 + 追踪钟声），表现层按 `BellResult.Trigger` 区分，别当成 bug。
 
+## 人设与人数
+- **2026-11-30 起力士（Strongman）已整体移除**：`PersonaId` 0..4 共 5 人（剑客 / 蒸汽机械师 / 斯巴达 / 精灵游侠 / 钟表师），没有 `Strongman=5`。力士的 5 条技能、力量眩晕特质、调息姿态、冲刺分段表、锚定、序列帧组件、`Resources/Strongman`、`Animations/Strongman`、`Character_Strongman.asset` 与 `Docs/13` 已删；`AbilityCatalog.TotalCount = 25`。
+- **5 人开局 = 2 场 1v1 + 1 人轮空**：`ArenaDuel.SecondId = -1` 表示轮空，`MatchSpawner.StageDuel/ParkDuel/PlaceDuelLegacy` 都有 `SecondId < 0` 分支（落单站中轴 / 排到边界外）；淘汰制仍用 `BellClone.IdOf`（1000+id）补复制体。
+- 不要再用「六人设 / 6 人 / 3 场 1v1 / 30 条」描述当前工程；Docs 里 11-30 之前的历史叙述保留，但现行口径是 5 人设、25 条。
+
 ## 文档
 - 一般文字说明 → 生成 **docx**。
 - 代码相关说明 → 生成 **markdown**（`Docs/` 目录）。
@@ -33,3 +38,9 @@
 ## 工具链
 - 离线编译校验：`dotnet build .check/check.csproj --no-restore -v q --nologo`（`Assembly-CSharp` 全量），看 `0 个错误`。**必须加 `--no-restore`**：本机 Git Bash 缺 `APPDATA`/`ProgramData`，NuGet restore 会报 `Value cannot be null. (Parameter 'path1')`。belltest 同理；`dotnet run` 仍会失败，直接 `dotnet .check/belltest/bin/Debug/net10.0/belltest.dll` 运行。
 - 解析 `SampleScene.unity` 时用**纯字符串 split**（不要用 `\s`/`\d` 正则，heredoc 转义会被吞），逐行状态机建 `GameObject / Transform` 表最可靠。
+- **禁止用 `git rm` 配通配符删资产**：git 的 pathspec 里 `*` **可以跨 `/`**。`Assets/Resources/Spartan/*.png` 会匹配 `Assets/Resources/` 下**所有** PNG，一次误删 500+ 个其他角色素材。删资产要么用精确路径逐个 `git rm -- <完整文件>`，要么直接 `os.remove`；误删后恢复＝`git reset HEAD -- Assets Docs` 再只对 ` D` 文件分批 `git checkout`（未跟踪文件进不了 git，必须提前备份）。
+- 编译校验如果报 `NETSDK1060 加载锁定文件 … Value cannot be null (path1)`，不是工程坏了，是 Git Bash 缺环境变量。补 `APPDATA` / `PROGRAMDATA` / `LOCALAPPDATA` / `HOME` 再跑即可。
+- heredoc 里写正则不可靠（`\s` 会被吞，模式退化成 `s*`，静默匹配不到）。扫描类脚本一律写成 `.tools/*.py` 文件再执行，正则用 `[ \t]` 代替 `\s` 更稳。
+- **同一角色的序列帧可能来自不同批次，PPU / pivot / 画布都不同**（剑士：旧批 PPU 100 + 居中 pivot，闪避批 PPU 780 + pivot 0.0625 落脚底）。做动画组件时 `ApplyFrame` 必须按「每套素材自己的 PPU」换算脚底偏移，不能全局写死一个常量；偏移为 0 表示 pivot 已在脚底。
+- **动画组件做左右镜像时不要写 `SpriteRenderer.flipX`**：`CombatBody` 缓存 `facingSign` 且只在符号变化时写 flipX，动画组件私改后，下一次 `SetFacing` 同向会早退不重写，留下持久反向渲染。要镜像就写自己 `transform.localScale.x` 的符号，并在动作结束时由 `ResumeLocomotion` 复位为 +。
+- 动画「打断语义」分两种，不要混：连续攻击打断上一段 → `FireImpact()` 补发（连点不丢伤害）；闪避/主动取消 → 作废不补发（否则等于「按下攻击即命中」，命中帧失效）。

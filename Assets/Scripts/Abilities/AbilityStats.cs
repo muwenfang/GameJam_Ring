@@ -93,14 +93,12 @@ namespace Ring.Abilities
                         BalanceDecision.DocumentDefault.ResolveReduction(persona, 75f), 110f, 3.3f, 2f, 0.6f);
                 case PersonaId.Clockmaker:
                     return new CharacterStatBlock(persona, 96f, 96f, 0.192f, 108f, 3.24f, 2f, 0.8f);
-                case PersonaId.Strongman:
-                    return new CharacterStatBlock(persona, 120f, 90f, 0.18f, 90f, 2.7f, 2f, 0.9f);
                 default:
                     return new CharacterStatBlock(persona, 100f, 70f, 0.14f, 130f, 3.9f, 2f, 0.7f);
             }
         }
 
-        /// <summary>六份文档快照，顺序同 <see cref="PersonaIds.All"/>。</summary>
+        /// <summary>五份文档快照，顺序同 <see cref="PersonaIds.All"/>。</summary>
         public static IReadOnlyList<CharacterStatBlock> All
         {
             get { return AllBlocks; }
@@ -113,7 +111,6 @@ namespace Ring.Abilities
             FromDocument(PersonaId.Spartan),
             FromDocument(PersonaId.Ranger),
             FromDocument(PersonaId.Clockmaker),
-            FromDocument(PersonaId.Strongman),
         };
 
         public override string ToString()

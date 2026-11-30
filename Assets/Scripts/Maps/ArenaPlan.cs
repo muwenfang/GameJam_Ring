@@ -190,7 +190,7 @@ namespace Ring.Maps
     /// </summary>
     public static class ArenaPlanGenerator
     {
-        /// <summary>文档口径：普通阶段固定 3 场 1v1（6 人）。</summary>
+        /// <summary>文档口径：普通阶段固定 3 场 1v1（5 人时其中一场轮空）。</summary>
         public const int DefaultBattleCount = 3;
 
         /// <summary>
@@ -232,7 +232,7 @@ namespace Ring.Maps
                 ids.AddRange(orderedIds);
             }
 
-            // 项目固定 6 人 3 场；淘汰制人数减少时场次数随之下降，但不会超过上限。
+            // 项目固定 3 场；淘汰制人数减少时场次数随之下降，但不会超过上限。
             int duelCount = (ids.Count + 1) / 2;
             int battles = Math.Min(Math.Max(0, maxBattles), duelCount);
 

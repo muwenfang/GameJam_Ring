@@ -224,6 +224,23 @@ namespace Ring.EditorTools
                 report.Info("顶层画布", "Sorting Order = " + top.sortingOrder + "，运行时会被强制设为 1000。");
             }
 
+            Canvas hud = FindRootCanvas("HudCanvas");
+            if (hud == null)
+            {
+                report.Info("HUD 画布", "场景里没有 HudCanvas：battleHud 为空时由 BattleHudBuilder 在运行时新搭一个 HUD。");
+            }
+            else if (!hud.gameObject.activeSelf)
+            {
+                report.Info("HUD 画布", "场景里是关着存的（Sorting Order = " + hud.sortingOrder
+                    + "）。GameUiController.ShowHud() 会在开局时连这个 Canvas 一起激活 ——"
+                    + " 只打开 BattleHud 子物体会导致「开始游戏后 HUD 不见了」。");
+            }
+            else
+            {
+                report.Info("HUD 画布", "场景里是开着的（Sorting Order = " + hud.sortingOrder
+                    + "）；回主菜单时 HideHud() 会按场景初始状态还原。");
+            }
+
             Transform settingsRoot = top != null ? top.transform : (menu != null ? menu.transform : null);
             GameObject settingsPanel = settingsRoot != null ? FindGameObject(settingsRoot, "SettingPanel") : null;
             if (settingsPanel == null)
@@ -409,6 +426,7 @@ namespace Ring.EditorTools
             CheckReference(report, serialized, "volumeSlider", "音量滑条", "AudioSlider");
             CheckReference(report, serialized, "battleCanvas", "战斗画布", "battleCanvas / BattleGround");
             CheckReference(report, serialized, "battleHud", "战斗 HUD", "BattleHud");
+            CheckReference(report, serialized, "hudCanvas", "HUD 根画布", "hudCanvas（留空时从 battleHud 往上找）");
         }
 
         private static void CheckReference(

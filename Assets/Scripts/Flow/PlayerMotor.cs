@@ -33,7 +33,6 @@ namespace Ring.Flow
         private CharacterInstance instance;
         private CombatBody body;
         private SwordsmanSpriteAnimation spriteAnimation;
-        private StrongmanSpriteAnimation strongmanAnimation;
         private SpartanSpriteAnimation spartanAnimation;
         private ElfRangerSpriteAnimation rangerAnimation;
         private bool wasMoving;
@@ -72,25 +71,44 @@ namespace Ring.Flow
             Vector2 axis = input.MoveAxis;
             Vec2 move = new Vec2(axis.x, 0f);
             // 攻击动画期间保留施放时锁定的朝向，避免移动输入把 SpriteRenderer.flipX 改回去。
+            // 跳跃 / 闪避不算：这两个动作期间仍允许（跳跃）或本来就禁止（闪避）转身。
+            SpartanSpriteAnimation spartanMotion = SpartanAnimation;
             bool actionPlaying = (SpriteAnimation != null && SpriteAnimation.IsActing)
-                                 || (StrongmanAnimation != null && StrongmanAnimation.IsActing)
-                                 || (SpartanAnimation != null && SpartanAnimation.IsActing)
+                                 || (spartanMotion != null && spartanMotion.IsActing
+                                     && !spartanMotion.IsJumping && !spartanMotion.IsDodging)
                                  || (RangerAnimation != null && RangerAnimation.IsActing);
-            body.SetMoveInput(move, updateFacing: !actionPlaying);
 
-            bool moving = move.SqrMagnitude > CombatMath.Epsilon &&
-                          !instance.Combat.Immobile && !instance.Derived.Immobile;
+            // 先处理闪避，再更新朝向：闪避方向要按「按下瞬间的朝向」判前后，
+            // 而且闪避过程中 SetMoveInput 不能翻转朝向，否则后撤会被渲染成前冲。
+            Vec2 facingBeforeDodge = body.FacingVector;
+            bool dodged = input.DodgePressed && body.RequestDodge(move);
+            body.SetMoveInput(move, updateFacing: !actionPlaying && !body.IsDodging);
+
+            bool moving = move.SqrMagnitude > CombatMath.Epsilon
+                          && !body.IsDodging
+                          && !instance.Combat.Immobile && !instance.Derived.Immobile;
             SetAnimationsMoving(moving);
 
-            if (input.DodgePressed && body.RequestDodge(move))
+            if (dodged)
             {
-                // 闪避分镜：有方向输入时按「与当前朝向的点积」判前后闪；无输入视为前闪。
+                // 文档口径：输入方向为后撤方向；无输入时向背后退，播 DodgeBack。
                 ElfRangerSpriteAnimation ranger = RangerAnimation;
                 if (ranger != null)
                 {
-                    bool forward = move.SqrMagnitude <= CombatMath.Epsilon
-                                   || Vec2.Dot(move, body.FacingVector) >= 0f;
+                    bool forward = Vec2.Dot(body.DodgeDirection, facingBeforeDodge) > 0f;
                     ranger.PlayDodge(forward);
+                }
+
+                // 斯巴达没有专用闪避序列帧：用 Fall 的腾空收腿姿态顶替（0.25s，正好是闪避时长）。
+                spartanMotion?.PlayDodge();
+
+                // 剑士有 6 帧翻滚（24fps = 0.25s，与闪避位移同步）。
+                // 素材固定朝右，往左闪时传 -1 做水平镜像，避免「向左位移、向右翻滚」；
+                // 镜像只改自己的 localScale.x，不动 CombatBody 的 flipX 口径。
+                SwordsmanSpriteAnimation sword = SpriteAnimation;
+                if (sword != null)
+                {
+                    sword.PlayDodge(body.DodgeDirection.X);
                 }
             }
 
@@ -101,15 +119,10 @@ namespace Ring.Flow
             if (jumpPressed && body.RequestJump())
             {
                 // 跳跃分镜显式绑定：与 SetMoving / PlayPunch / PlayDash 一样由输入适配层驱动。
-                // 力士有 Jump_00~07、游侠有 Jump_00~05；剑士与斯巴达没有跳跃序列帧，保持当前帧。
+                // 游侠有 Jump_00~05；斯巴达用 7 帧 JumpSheet；剑士没有跳跃序列帧，保持当前帧。
                 // 动画组件内部对 IsAirborne 的轮询仅作兜底（覆盖 AI / 技能起跳），并做幂等保护。
-                StrongmanSpriteAnimation strongman = StrongmanAnimation;
-                if (strongman != null)
-                {
-                    strongman.PlayJump();
-                }
-
                 RangerAnimation?.PlayJump();
+                spartanMotion?.PlayJump();
             }
 
             if (logActionInputs && (input.DodgePressed || jumpPressed))
@@ -155,11 +168,6 @@ namespace Ring.Flow
                 animation.SetMoving(moving);
             }
 
-            StrongmanSpriteAnimation strongman = StrongmanAnimation;
-            if (strongman != null)
-            {
-                strongman.SetMoving(moving);
-            }
             SpartanAnimation?.SetMoving(moving);
             RangerAnimation?.SetMoving(moving);
         }
@@ -174,19 +182,6 @@ namespace Ring.Flow
                 }
 
                 return spriteAnimation;
-            }
-        }
-
-        private StrongmanSpriteAnimation StrongmanAnimation
-        {
-            get
-            {
-                if (strongmanAnimation == null)
-                {
-                    strongmanAnimation = GetComponentInChildren<StrongmanSpriteAnimation>();
-                }
-
-                return strongmanAnimation;
             }
         }
 

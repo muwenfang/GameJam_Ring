@@ -11,15 +11,15 @@ namespace Ring.Abilities
     ///
     /// 关键点（对应需求「五个能力可能分散到不同角色身上」）：
     ///   · 每个槽里放的是一张 <see cref="AbilityCard"/>，卡自带你拿的是**谁**的哪个能力，
-    ///     所以「剑客的特质 + 力士的普攻 + 钟表师的本我」这种混装是合法的；
+    ///     所以「剑客的特质 + 斯巴达的普攻 + 钟表师的本我」这种混装是合法的；
     ///   · 一个角色通常只有一张特质，但钟声规则允许靠夺取（B6）囤到多张，
-    ///     因此特质槽是「最多 6 张」的列表；四个技能槽各自最多 1 张；
+    ///     因此特质槽是「最多 5 张」的列表；四个技能槽各自最多 1 张；
     ///   · 同一张卡（同人设同槽）不会重复出现在同一个人身上。
     /// </summary>
     public sealed class AbilityLoadout
     {
-        /// <summary>特质最多能囤几张（六个人设各一张，实际对局里远到不了）。</summary>
-        public const int MaxTraits = 6;
+        /// <summary>特质最多能囤几张（五个人设各一张，实际对局里远到不了）。</summary>
+        public const int MaxTraits = 5;
 
         private readonly List<AbilityCard> cards = new List<AbilityCard>(8);
 
@@ -276,7 +276,7 @@ namespace Ring.Abilities
             return AbilityCards.DescribeProgress(cards, persona, includeBasicAttack);
         }
 
-        /// <summary>「特质:剑客 ｜ 普攻:力士 ｜ 本我:钟表师」，给 HUD 用。</summary>
+        /// <summary>「特质:剑客 ｜ 普攻:斯巴达 ｜ 本我:钟表师」，给 HUD 用。</summary>
         public string Describe()
         {
             if (cards.Count == 0)

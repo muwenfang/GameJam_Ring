@@ -5,13 +5,13 @@ using UnityEngine;
 namespace Ring.Characters
 {
     /// <summary>
-    /// 六人设基础数值的总表。运行时用它按 <see cref="PersonaId"/> 反查资产，
+    /// 五人设基础数值的总表。运行时用它按 <see cref="PersonaId"/> 反查资产，
     /// 避免各处 Resources.Load / 硬编码引用。
     /// </summary>
     [CreateAssetMenu(fileName = "CharacterRoster", menuName = "钟声/角色总表", order = 1)]
     public sealed class CharacterRoster : ScriptableObject
     {
-        [Tooltip("六个人设各一份，顺序不影响逻辑（查询按 PersonaId 走）。")]
+        [Tooltip("五个人设各一份，顺序不影响逻辑（查询按 PersonaId 走）。")]
         [SerializeField] private List<CharacterBaseStats> characters = new List<CharacterBaseStats>(PersonaIds.Count);
 
         /// <summary>全部已登记的角色数值（可能含空槽，读的时候要判空）。</summary>
@@ -70,7 +70,7 @@ namespace Ring.Characters
 
             if (characters.Count != PersonaIds.Count)
             {
-                report.Warn(context, "登记了 " + characters.Count + " 个角色，文档要求 6 个。");
+                report.Warn(context, "登记了 " + characters.Count + " 个角色，文档要求 5 个。");
             }
 
             var seen = new HashSet<PersonaId>();

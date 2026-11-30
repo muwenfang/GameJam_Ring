@@ -90,7 +90,7 @@ namespace Ring.Bells
                 }
                 else
                 {
-                    result.AddNote("普通阶段人数为奇数：落单者 " + leftoverId + " 本轮轮空（B8 期望 6 人 = 3 场 1v1）。");
+                    result.AddNote("普通阶段人数为奇数：落单者 " + leftoverId + " 本轮轮空（B8 期望 5 人 = 2 场 1v1 + 1 人轮空）。");
                 }
             }
 

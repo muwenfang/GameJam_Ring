@@ -217,7 +217,7 @@ namespace Ring.Flow
         }
 
         /// <summary>
-        /// 目前剑士/斯巴达/力士/精灵游侠有序列帧；其余人设暂时借剑士当占位。
+        /// 目前剑士/斯巴达/精灵游侠有序列帧；其余人设暂时借剑士当占位。
         /// 新人设补齐美术后，在 RefreshVisualAnimation 里接上组件、再把这里放行即可。
         /// </summary>
         public static PersonaId ResolveVisualPersona(PersonaId source)
@@ -226,7 +226,6 @@ namespace Ring.Flow
             {
                 case PersonaId.Swordsman:
                 case PersonaId.Spartan:
-                case PersonaId.Strongman:
                 case PersonaId.Ranger:
                     return source;
                 default:
@@ -1035,21 +1034,6 @@ namespace Ring.Flow
                     return;
                 }
 
-                case PersonaId.Strongman:
-                {
-                    var animation = visual.GetComponent<StrongmanSpriteAnimation>();
-                    if (animation == null)
-                    {
-                        visual.AddComponent<StrongmanSpriteAnimation>();
-                    }
-                    else
-                    {
-                        animation.RefreshVisual();
-                    }
-
-                    return;
-                }
-
                 case PersonaId.Ranger:
                 {
                     var animation = visual.GetComponent<ElfRangerSpriteAnimation>();
@@ -1134,7 +1118,7 @@ namespace Ring.Flow
             }
         }
 
-        /// <summary>六人设各一个辨识色，玩家额外加亮。</summary>
+        /// <summary>各人设一个辨识色，玩家额外加亮。</summary>
         public static Color GetPersonaColor(PersonaId persona, bool player)
         {
             Color color;
@@ -1145,7 +1129,6 @@ namespace Ring.Flow
                 case PersonaId.Spartan: color = new Color(0.78f, 0.30f, 0.28f); break;
                 case PersonaId.Ranger: color = new Color(0.40f, 0.72f, 0.44f); break;
                 case PersonaId.Clockmaker: color = new Color(0.62f, 0.45f, 0.80f); break;
-                case PersonaId.Strongman: color = new Color(0.80f, 0.72f, 0.35f); break;
                 default: color = Color.gray; break;
             }
 

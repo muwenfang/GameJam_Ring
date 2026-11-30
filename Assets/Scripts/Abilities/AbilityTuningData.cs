@@ -10,7 +10,7 @@ namespace Ring.Abilities
     /// <summary>
     /// 技能数值资产的数据体（纯 C#，可被 Unity 直接序列化）。
     ///
-    /// 一份数据 = 30 条 <see cref="AbilityDefinition"/>（含各自的 effectRefs）
+    /// 一份数据 = 25 条 <see cref="AbilityDefinition"/>（含各自的 effectRefs）
     ///          + 一份 <see cref="BalanceDecision"/>（Q1 决策与换算参数）。
     /// <see cref="AbilityTuningAsset"/> 把它包成 ScriptableObject 存成 .asset；
     /// 离线测试也可以直接 new 一个实例，注入 <see cref="AbilityCatalog"/> 验证「改表不改码」。
@@ -24,7 +24,7 @@ namespace Ring.Abilities
         /// <summary>来源标签，写进日志与校验报告。</summary>
         public string SourceLabel = "AbilityTuning.asset";
 
-        /// <summary>30 条能力数值；Inspector 里可逐条改。</summary>
+        /// <summary>25 条能力数值；Inspector 里可逐条改。</summary>
         public List<AbilityDefinition> Definitions = new List<AbilityDefinition>();
 
         /// <summary>Q1 决策 + 换算公式参数。</summary>
@@ -90,7 +90,7 @@ namespace Ring.Abilities
             return filled;
         }
 
-        /// <summary>条目是否齐全（30 条且每对 (人设,槽位) 都有）。</summary>
+        /// <summary>条目是否齐全（25 条且每对 (人设,槽位) 都有）。</summary>
         public bool IsComplete()
         {
             if (Definitions == null || Definitions.Count != AbilityCatalog.TotalCount)

@@ -108,6 +108,8 @@ namespace Ring.Flow
         public bool IsAirborne => airborne;
         public bool IsLaunched => launched;
         public bool IsDodging => dodgeRemaining > 0f;
+        /// <summary>本次闪避的实际位移方向（无输入时是背后）。</summary>
+        public Vec2 DodgeDirection => dodgeDirection;
         public bool IsPulling => pulling;
         public bool HasDodgeInvulnerability => Time.time < dodgeInvulnerableUntil;
         public float JumpHeight => jumpHeight;
@@ -239,7 +241,7 @@ namespace Ring.Flow
         // ---------------- 输入 ----------------
 
         /// <summary>
-        /// 施法前摇 / 冲刺期间锁住玩家方向输入（脚本位移、击退、闪避照常）。
+        /// 施法前摇 / 冲刺期间锁住玩家方向输入与跳跃/闪避（脚本位移、击退照常）。
         /// 与 <see cref="CharacterInstance"/> 的禁足/眩晕是两回事：这里只挡「玩家自己走」。
         /// </summary>
         public void SetMovementLocked(bool locked)
@@ -264,7 +266,9 @@ namespace Ring.Flow
         public void SetMoveInput(Vec2 input, bool updateFacing)
         {
             moveInput = input.SqrMagnitude > 1f ? input.Normalized : input;
-            if (updateFacing && moveInput.SqrMagnitude > CombatMath.Epsilon)
+            // 闪避期间锁住朝向：后撤不是转身，落地前仍要面向原来的方向。
+            // 否则玩家按住反方向键时，SetMoveInput 会先把朝向翻过去，任何闪避都会变成「向前冲」。
+            if (updateFacing && !IsDodging && moveInput.SqrMagnitude > CombatMath.Epsilon)
             {
                 SetFacing(moveInput);
             }
@@ -420,7 +424,7 @@ namespace Ring.Flow
 
         public bool RequestJump()
         {
-            if (!enableJump || airborne || instance == null || instance.IsDead || instance.Combat.Immobile)
+            if (!enableJump || airborne || movementLocked || instance == null || instance.IsDead || instance.Combat.Immobile)
             {
                 return false;
             }
@@ -453,7 +457,7 @@ namespace Ring.Flow
 
         public bool RequestDodge(Vec2 direction)
         {
-            if (!enableDodge || instance == null || instance.IsDead)
+            if (!enableDodge || movementLocked || instance == null || instance.IsDead)
             {
                 return false;
             }
@@ -468,9 +472,11 @@ namespace Ring.Flow
                 return false;
             }
 
+            // 文档口径：有输入时朝输入方向后撤；没有输入则向背后退 1 格。
+            // 注意这里绝不 SetFacing——闪避是位移，不是转身/向前冲刺。
             if (direction.SqrMagnitude <= CombatMath.Epsilon)
             {
-                direction = facing;
+                direction = -facing;
             }
 
             float distanceCells = Mathf.Max(0.5f, dodgeDistanceCells);
@@ -481,7 +487,6 @@ namespace Ring.Flow
             dodgeReadyTime = Time.time + Mathf.Max(0.1f, dodgeCooldownSeconds);
             dodgeInvulnerableUntil = Time.time + Mathf.Max(0f, dodgeInvulnerabilitySeconds);
             instance.GrantInvulnerability(Mathf.Max(0f, dodgeInvulnerabilitySeconds));
-            SetFacing(dodgeDirection);
             if (logActions)
             {
                 Debug.Log("[" + instance.DisplayName + "] 闪避", this);

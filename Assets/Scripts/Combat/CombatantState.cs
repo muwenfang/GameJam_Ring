@@ -140,10 +140,6 @@ namespace Ring.Combat
             }
 
             RaiseBuff(spec.Id, false, 0);
-            if (spec.ShieldOnPerfectEnd && Stance.EndedWithoutBeingHit)
-            {
-                Shield.Add(spec.PerfectShieldAmount, spec.PerfectShieldSeconds);
-            }
         }
 
         private void RaiseBuff(string id, bool added, int stacks)

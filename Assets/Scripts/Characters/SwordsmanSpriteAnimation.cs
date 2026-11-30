@@ -5,21 +5,27 @@ using UnityEngine;
 namespace Ring.Characters
 {
     /// <summary>
-    /// 剑士序列帧表现：Idle（持刀站立）/ Run（跑步循环）/ Attack（挥剑单次）/ Dash（突刺单次）。
+    /// 剑士序列帧表现：Idle（持刀站立）/ Run（跑步循环）/ Attack（挥剑单次）
+    /// / Dash（突刺单次）/ Dodge（闪避翻滚单次）。
     ///
-    /// 素材来自 Assets/Resources/Swordsman，四套序列的画布基准并不一致：
-    /// 挥剑帧（256×240）脚底距画布底约 20px，跑步帧（219×240）约 66px，
-    /// 突刺帧（302×250）约 17px。若直接按 Sprite 中心摆放，切换动作时会上下跳几十像素。
-    /// 这里按「脚底锚定」换算每套序列的局部偏移，让所有动作的脚底始终落在
-    /// transform 原点，切换动作时人物不会漂浮。
+    /// 素材来自两个批次，**画布与 PPU 都不同**，这是本组件唯一需要分两套参数的原因：
+    /// - 旧批（`Assets/Resources/Swordsman/*.png`）：画布 256×240 / 219×240 / 302×250，
+    ///   PPU = 100，pivot 居中，脚底距画布底 20 / 66 / 17 px，靠 feetOffsetPixels 补偿；
+    /// - 新批（`Assets/Resources/Swordsman/ImportedFrames/Dodge`）：画布 1536×1536，
+    ///   PPU = 780，pivot = (0.5, 0.0625) **已落在脚底**，偏移为 0。
+    ///
+    /// 所有动作仍按「脚底锚定」摆放：Sprite 的脚底恒在 transform 原点，
+    /// 切换动作时人物不会上下漂浮。
     ///
     /// 帧序与 Assets/Animations/Swordsman 下的 .anim 剪辑保持一致：
     /// Attack 在蓄力帧与刀光帧各多停留一帧（8 个采样），Run 为 7 帧循环，
-    /// Dash 在刀光爆发帧多停留一帧（6 个采样）。
+    /// Dash 在刀光爆发帧多停留一帧（6 个采样），Dodge 为 6 帧 24fps = 0.25s
+    /// （与 CombatBody 的 DodgeDurationSeconds 默认值同步）。
     ///
     /// 注意：突刺的位移由 AbilityCaster 一次性设置 transform.position 完成（瞬移式），
     /// 本组件只负责其后的姿态分镜，不驱动位移；突刺序列也刻意不做水平锚定，
-    /// 以便保留素材自带的冲刺速度感。
+    /// 以便保留素材自带的冲刺速度感。闪避的位移由 CombatBody 逐帧推进，
+    /// 本组件只做姿态与朝向镜像。
     /// </summary>
     [DisallowMultipleComponent]
     [AddComponentMenu("钟声/剑士序列帧 SwordsmanSpriteAnimation")]
@@ -30,8 +36,15 @@ namespace Ring.Characters
         private const string AttackPrefix = "Attack_";
         private const string DashPrefix = "Dash_";
 
-        /// <summary>素材导入时的 Pixels Per Unit（见各 png 的 .meta）。</summary>
+        /// <summary>闪避帧所在子目录（Resources 相对路径）。新版素材，与旧批分开加载。</summary>
+        private const string DodgeFolder = "Swordsman/ImportedFrames/Dodge";
+        private const string DodgePrefix = "Swordsman_Dodge_";
+
+        /// <summary>素材导入时的 Pixels Per Unit（见各 png 的 .meta）。旧批为 100。</summary>
         private const float PixelsPerUnit = 100f;
+
+        /// <summary>闪避帧的 PPU（1536² 画布 / pivot 0.0625 落在脚底）。</summary>
+        private const float DodgePixelsPerUnit = 780f;
 
         [Header("渲染目标")]
         [Tooltip("留空时自动取本物体（或子物体）上的 SpriteRenderer。")]
@@ -71,18 +84,41 @@ namespace Ring.Characters
         [Tooltip("刀光爆发帧额外停留的采样数。")]
         [SerializeField, Range(0, 3)] private int dashImpactHoldFrames = 1;
 
+        [Header("闪避（ImportedFrames/Dodge，PPU 780）")]
+        [Tooltip("闪避帧率。6 帧 / 24fps = 0.25s，正好等于 CombatBody 的闪避位移时长。")]
+        [SerializeField, Min(0.1f)] private float dodgeFramesPerSecond = 24f;
+        [Tooltip("闪避显示尺寸倍率（相对 visualScale）。新素材按站立帧换算约 1.45，"
+                 + "可视人物偏大/偏小时微调。")]
+        [SerializeField, Min(0.01f)] private float dodgeScaleMultiplier = 1.45f;
+        [Tooltip("闪避帧脚底偏移。pivot 已在脚底，正常为 0；若换素材仍居中才需要填。")]
+        [SerializeField] private float dodgeFeetOffsetPixels = 0f;
+        [Tooltip("可选：把 Assets/Animations/Swordsman/Swordsman_Imported_Dodge.anim 拖进来做显式绑定。"
+                 + "字段不参与运行时切帧，仅用于资产自查。")]
+        [SerializeField] private AnimationClip dodgeClip;
+
         private Sprite[] idleFrames;
         private Sprite[] runFrames;
         private Sprite[] attackFrames;
         private Sprite[] dashFrames;
+        private Sprite[] dodgeFrames;
         private int[] attackTimeline;
         private int[] dashTimeline;
 
-        /// <summary>当前正在播放的单次动作（攻击或突刺）；null 表示由 Update 接管移动/待机。</summary>
+        /// <summary>当前正在播放的单次动作（攻击 / 突刺 / 闪避）；null 表示由 Update 接管移动/待机。</summary>
         private Coroutine actionRoutine;
 
         /// <summary>actionRoutine 当前承载的是突刺而非挥剑。</summary>
         private bool dashing;
+
+        /// <summary>actionRoutine 当前承载的是闪避。</summary>
+        private bool dodging;
+
+        /// <summary>
+        /// 闪避序列的水平镜像符号（±1）。素材是「朝右的前滚」，闪避往左时需要镜像，
+        /// 否则会出现「向左位移、却向右翻滚」。写在自己的 localScale.x 上，
+        /// 不动 SpriteRenderer.flipX——那属于 CombatBody 的朝向口径，混用会互相覆盖。
+        /// </summary>
+        private float dodgeHorizontalSign = 1f;
 
         /// <summary>
         /// 本次单次动作到达「命中帧」时执行的一次性回调（由 AbilityCaster 传入伤害结算）。
@@ -97,7 +133,7 @@ namespace Ring.Characters
         private float runTimer;
         private int runIndex;
 
-        /// <summary>是否有单次动作（挥剑或突刺）正在播放，此时 Update 不接管帧。</summary>
+        /// <summary>是否有单次动作（挥剑 / 突刺 / 闪避）正在播放，此时 Update 不接管帧。</summary>
         public bool IsActing
         {
             get { return actionRoutine != null; }
@@ -109,16 +145,34 @@ namespace Ring.Characters
             get { return actionRoutine != null && dashing; }
         }
 
+        /// <summary>是否正在播放闪避。</summary>
+        public bool IsDodging
+        {
+            get { return actionRoutine != null && dodging; }
+        }
+
         /// <summary>是否正在播放挥剑。</summary>
         public bool IsAttacking
         {
-            get { return actionRoutine != null && !dashing; }
+            get { return actionRoutine != null && !dashing && !dodging; }
         }
 
         /// <summary>是否处于移动状态（由 PlayerMotor 每帧驱动）。</summary>
         public bool IsMoving
         {
             get { return moving; }
+        }
+
+        /// <summary>已加载的闪避帧数量（运行期自查，0 表示素材没导入）。</summary>
+        public int DodgeFrameCount
+        {
+            get { return dodgeFrames != null ? dodgeFrames.Length : 0; }
+        }
+
+        /// <summary>闪避剪辑是否已在 Inspector 绑定（仅状态查询，不参与运行时切帧）。</summary>
+        public bool DodgeClipBound
+        {
+            get { return dodgeClip != null; }
         }
 
         /// <summary>当前实际渲染器，供外部取 flipX / sortingOrder。</summary>
@@ -213,6 +267,8 @@ namespace Ring.Characters
             pendingImpact = onImpact;
             impactFired = false;
             dashing = false;
+            dodging = false;
+            dodgeHorizontalSign = 1f;
             actionRoutine = StartCoroutine(AttackSequence());
             return true;
         }
@@ -245,7 +301,49 @@ namespace Ring.Characters
             pendingImpact = onImpact;
             impactFired = false;
             dashing = true;
+            dodging = false;
+            dodgeHorizontalSign = 1f;
             actionRoutine = StartCoroutine(DashSequence());
+            return true;
+        }
+
+        /// <summary>
+        /// 播放闪避翻滚（6 帧 24fps = 0.25s，与 CombatBody 的闪避位移同步）。
+        ///
+        /// <paramref name="horizontalSign"/> 取闪避方向的水平符号：素材是「朝右的前滚」，
+        /// 往左闪时传 -1 做镜像，避免「向左位移、向右翻滚」。传 0 或省略则保持素材原向。
+        ///
+        /// 与挥剑 / 突刺共用动作锁，且**不携带命中回调**——闪避不结算伤害。
+        /// 若打断了尚未到命中帧的挥剑 / 突刺，这里按「主动取消」处理：**不补发**伤害，
+        /// 与 <see cref="PlayAttack"/> 的「连点也补发」语义相反——玩家按闪避是想取消这一刀，
+        /// 若补发就成了「按下攻击即命中」，命中帧设计会被绕过。
+        /// </summary>
+        public bool PlayDodge(float horizontalSign = 1f)
+        {
+            if (!ready || targetRenderer == null)
+            {
+                return false;
+            }
+
+            if (dodgeFrames == null || dodgeFrames.Length == 0)
+            {
+                Debug.LogWarning("[剑士动画] 没有加载到闪避帧，请确认 Assets/Resources/" + DodgeFolder
+                                 + " 下的 " + DodgePrefix + "*.png 已导入为 Sprite。", this);
+                return false;
+            }
+
+            if (actionRoutine != null)
+            {
+                // 主动取消：动作作废、伤害不落地（已到命中帧的已在当时结算过，这里不会再算）。
+                StopCoroutine(actionRoutine);
+            }
+
+            pendingImpact = null;
+            impactFired = true; // 闪避本身不结算伤害，也不替被取消的动作结算
+            dashing = false;
+            dodging = true;
+            dodgeHorizontalSign = horizontalSign < 0f ? -1f : 1f;
+            actionRoutine = StartCoroutine(DodgeSequence());
             return true;
         }
 
@@ -265,6 +363,8 @@ namespace Ring.Characters
             pendingImpact = null;
             impactFired = true;
             dashing = false;
+            dodging = false;
+            dodgeHorizontalSign = 1f;
             ResumeLocomotion();
         }
 
@@ -338,6 +438,20 @@ namespace Ring.Characters
 
         private void ApplyFrame(Sprite sprite, float feetOffsetPixels)
         {
+            ApplyFrame(sprite, feetOffsetPixels, PixelsPerUnit, 1f, 1f);
+        }
+
+        /// <summary>
+        /// 套用一帧：切 Sprite、按该批素材自己的 PPU 换算脚底偏移、设置缩放与水平镜像。
+        ///
+        /// <paramref name="pixelsPerUnit"/> 必须与素材导入设置一致，否则 feetOffset 换算会错；
+        /// 旧批（100）与新闪避批（780）靠这个参数区分。
+        /// <paramref name="horizontalSign"/> 只做视觉镜像（-1 时为左右翻转），
+        /// 不影响 CombatBody 的 facing / flipX 口径。
+        /// </summary>
+        private void ApplyFrame(Sprite sprite, float feetOffsetPixels, float pixelsPerUnit,
+                                float scaleMultiplier, float horizontalSign)
+        {
             if (targetRenderer == null || sprite == null)
             {
                 return;
@@ -348,11 +462,13 @@ namespace Ring.Characters
                 targetRenderer.sprite = sprite;
             }
 
-            float scale = Mathf.Max(0.01f, visualScale);
-            float feetWorld = feetOffsetPixels / PixelsPerUnit * scale;
+            float scale = Mathf.Max(0.01f, visualScale * Mathf.Max(0.01f, scaleMultiplier));
+            float ppu = pixelsPerUnit > 1f ? pixelsPerUnit : PixelsPerUnit;
+            float feetWorld = feetOffsetPixels / ppu * scale;
+            float sign = horizontalSign < 0f ? -1f : 1f;
 
             // 脚底锚定：Sprite 中心上移「脚底到中心的距离」，脚底即落在 transform 原点。
-            transform.localScale = new Vector3(scale, scale, 1f);
+            transform.localScale = new Vector3(scale * sign, scale, 1f);
             transform.localPosition = new Vector3(0f, feetWorld, 0f);
         }
 
@@ -396,7 +512,50 @@ namespace Ring.Characters
             FireImpact();
             actionRoutine = null;
             dashing = false;
+            dodging = false;
             ResumeLocomotion();
+        }
+
+        /// <summary>
+        /// 闪避分镜：按真实时间累加推进，总长 = 帧数 / 帧率 = 0.25s，
+        /// 掉帧时也不会像 WaitForSeconds 那样被拉长（短动作尤其敏感）。
+        /// 闪避不结算伤害，因此全程不碰 pendingImpact。
+        /// </summary>
+        private System.Collections.IEnumerator DodgeSequence()
+        {
+            float frameTime = 1f / Mathf.Max(0.1f, dodgeFramesPerSecond);
+            float duration = frameTime * dodgeFrames.Length;
+            float elapsed = 0f;
+            int shown = -1;
+
+            while (elapsed < duration)
+            {
+                int index = Mathf.Min(dodgeFrames.Length - 1, Mathf.FloorToInt(elapsed / frameTime));
+                if (index != shown)
+                {
+                    shown = index;
+                    ApplyDodgeFrame(index);
+                }
+
+                elapsed += Time.deltaTime;
+                yield return null;
+            }
+
+            actionRoutine = null;
+            dodging = false;
+            dodgeHorizontalSign = 1f;
+            ResumeLocomotion();
+        }
+
+        private void ApplyDodgeFrame(int index)
+        {
+            if (dodgeFrames == null || index < 0 || index >= dodgeFrames.Length)
+            {
+                return;
+            }
+
+            ApplyFrame(dodgeFrames[index], dodgeFeetOffsetPixels, DodgePixelsPerUnit,
+                       dodgeScaleMultiplier, dodgeHorizontalSign);
         }
 
         /// <summary>
@@ -445,6 +604,7 @@ namespace Ring.Characters
                 runFrames = new Sprite[0];
                 attackFrames = new Sprite[0];
                 dashFrames = new Sprite[0];
+                dodgeFrames = new Sprite[0];
                 idleFrames = new Sprite[0];
                 return;
             }
@@ -452,6 +612,16 @@ namespace Ring.Characters
             runFrames = FilterAndSort(all, RunPrefix);
             attackFrames = FilterAndSort(all, AttackPrefix);
             dashFrames = FilterAndSort(all, DashPrefix);
+
+            // 闪避是新批素材，单独放在 ImportedFrames/Dodge 子目录（PPU 780、1536² 画布）。
+            // 显式按子目录加载，不依赖 Resources.LoadAll 是否递归；万一目录还没导入，
+            // 再从整包结果里按前缀兜一次。
+            Sprite[] dodgeSprites = Resources.LoadAll<Sprite>(DodgeFolder);
+            dodgeFrames = FilterAndSort(dodgeSprites, DodgePrefix);
+            if (dodgeFrames.Length == 0)
+            {
+                dodgeFrames = FilterAndSort(all, DodgePrefix);
+            }
 
             if (attackFrames.Length > 0)
             {
@@ -479,6 +649,12 @@ namespace Ring.Characters
             if (dashFrames.Length == 0)
             {
                 Debug.LogWarning("[剑士动画] 没有找到 " + DashPrefix + "* 帧，突刺动作将不会播放。", this);
+            }
+
+            if (dodgeFrames.Length == 0)
+            {
+                Debug.LogWarning("[剑士动画] 没有找到 " + DodgePrefix + "* 帧（" + DodgeFolder
+                                 + "），闪避动作将不会播放。", this);
             }
         }
 
