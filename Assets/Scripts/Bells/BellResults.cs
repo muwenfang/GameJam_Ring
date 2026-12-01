@@ -94,6 +94,7 @@ namespace Ring.Bells
             SequenceNumber = sequenceNumber;
             Assignments = new List<BellAssignment>();
             Swaps = new List<BellPositionSwap>();
+            Pairs = new List<BellMatchPair>();
             Notes = new List<string>();
             Executed = true;
         }
@@ -115,6 +116,9 @@ namespace Ring.Bells
 
         public List<BellPositionSwap> Swaps { get; }
 
+        /// <summary>本次钟声抽出的两两配对：位置钟声 = 互换的对手；特质 / 技能钟声 = 交换范围。</summary>
+        public List<BellMatchPair> Pairs { get; }
+
         /// <summary>B12 落单者的复制体请求；没有落单者时为 null。</summary>
         public BellCloneRequest Clone { get; set; }
 
@@ -133,6 +137,12 @@ namespace Ring.Bells
                 Summary = reason,
             };
             return result;
+        }
+
+        /// <summary>记录一对「先分组、后交换」的配对。</summary>
+        public void AddPair(int firstId, int secondId)
+        {
+            Pairs.Add(new BellMatchPair(firstId, secondId));
         }
 
         public BellResult AddNote(string note)

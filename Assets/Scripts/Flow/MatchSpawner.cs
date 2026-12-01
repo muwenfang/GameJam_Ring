@@ -116,6 +116,10 @@ namespace Ring.Flow
         [Tooltip("是否把生成结果打印到 Console。")]
         private bool logSpawn = true;
 
+        [Header("无动画增益技能 · 脚下光圈")]
+        [Tooltip("按「技能所属人设」取色：剑士技能=墨蓝、游侠技能=深绿、斯巴达技能=红、蒸汽技能=深黄、钟表技能=白；与施法者形象无关。")]
+        public SkillRingPalette skillRingColors = new SkillRingPalette();
+
         private readonly List<CharacterInstance> instances = new List<CharacterInstance>(PersonaIds.Count);
 
         /// <summary>B12 复制体实体（不注册进钟声名册，只在场上当对手）。</summary>
@@ -140,6 +144,27 @@ namespace Ring.Flow
         public IReadOnlyList<CharacterInstance> Instances
         {
             get { return instances; }
+        }
+
+        /// <summary>
+        /// 取光圈调色板实例。公开给表现层注入/查询，实际颜色在 Inspector 的
+        /// <see cref="skillRingColors"/> 里修改；所有角色共用这一份，改完立即生效。
+        /// </summary>
+        public SkillRingPalette GetSkillRingPalette()
+        {
+            // 老场景里新增的序列化字段可能是 null；这里兜底建一份默认颜色表，
+            // Inspector 里也能直接展开修改，不会把所有光圈都退化成白色。
+            if (skillRingColors == null)
+            {
+                skillRingColors = new SkillRingPalette();
+            }
+            return skillRingColors;
+        }
+
+        /// <summary>按「技能所属人设」取光圈颜色；颜色不跟施法者形象走。</summary>
+        public Color GetSkillRingColor(PersonaId skillPersona)
+        {
+            return GetSkillRingPalette().Get(skillPersona);
         }
 
         /// <summary>当前在场的复制体（B12）；没有落单者时为空。</summary>
@@ -282,7 +307,83 @@ namespace Ring.Flow
 
             // 先补/撤复制体，再落位：StagePlan 会按 duel.SecondId（= 复制体 id）去摆位。
             EnsureClones(plan);
+
+            // 淘汰制下被打死的人已不在 in-play 名册里（IsInPlay=false），不会出现在任何一场对阵中。
+            // 如果只依靠 StagePlan 摆位，他的 GameObject 会留在原地（通常正是玩家当前舞台），
+            // 形成「一个场景三个人」。这里把所有不在本轮对阵里的实例统一移出场地。
+            PruneOrphans(plan);
             StagePlan(plan);
+        }
+
+        /// <summary>
+        /// 把「不在本轮对阵表里」的实例移出场地：从实例表与钟声名册里移除并销毁，
+        /// 保证每个舞台上只留该场对战的双方（外加 B12 复制体）。
+        /// </summary>
+        private void PruneOrphans(ArenaPlan plan)
+        {
+            if (instances.Count == 0)
+            {
+                return;
+            }
+
+            BellSystem bells = BellSystem.Instance;
+            for (int i = instances.Count - 1; i >= 0; i--)
+            {
+                CharacterInstance instance = instances[i];
+                if (instance == null)
+                {
+                    instances.RemoveAt(i);
+                    continue;
+                }
+
+                // 复制体场次（本体 vs 复制体）里，本体是以 id 出现在 FirstId 上的；只有 SecondId 是复制体号，
+                // 所以除了 plan.Contains，还要认「这一场的复制体本体就是我」，否则会把本体误删、只留复制体。
+                if (plan != null && (plan.Contains(instance.Id) || IsCloneSourceIn(plan, instance.Id)))
+                {
+                    continue;
+                }
+
+                instances.RemoveAt(i);
+                if (Player == instance)
+                {
+                    Player = null;
+                }
+
+                if (bells != null)
+                {
+                    bells.Unregister(instance.Id);
+                }
+
+                if (logStage)
+                {
+                    Debug.Log("[落位] " + instance.DisplayName + "（" + instance.Id + "）已不在本轮对阵中，移出场地。", this);
+                }
+
+                instance.Despawn();
+            }
+        }
+
+        /// <summary>
+        /// 该角色是否是「本体 vs 复制体」场次里的本体：复制体占 1000+本体 id 的号，
+        /// 只靠 <see cref="ArenaPlan.Contains"/> 会漏掉本体。
+        /// </summary>
+        private static bool IsCloneSourceIn(ArenaPlan plan, int participantId)
+        {
+            for (int d = 0; d < plan.Duels.Count; d++)
+            {
+                ArenaDuel duel = plan.Duels[d];
+                if (duel == null || !duel.AgainstClone || !BellClone.IsCloneId(duel.SecondId))
+                {
+                    continue;
+                }
+
+                if (BellClone.SourceOf(duel.SecondId) == participantId)
+                {
+                    return true;
+                }
+            }
+
+            return false;
         }
 
         /// <summary>按 id 找角色实例（含复制体）；找不到返回 null。</summary>
@@ -402,7 +503,8 @@ namespace Ring.Flow
             clone.RefreshLoadout();
 
             go.AddComponent<CombatBody>();
-            go.AddComponent<AbilityCaster>();
+            AbilityCaster cloneCaster = go.AddComponent<AbilityCaster>();
+            cloneCaster.SetSkillRingPalette(GetSkillRingPalette());
             go.AddComponent<Ring.AI.AIBrain>();
 
             clone.Died += HandleCloneDied;
@@ -896,12 +998,14 @@ namespace Ring.Flow
             if (isPlayer && attachPlayerMotor)
             {
                 go.AddComponent<PlayerMotor>();
-                go.AddComponent<AbilityCaster>();
+                AbilityCaster caster = go.AddComponent<AbilityCaster>();
+                caster.SetSkillRingPalette(GetSkillRingPalette());
             }
             else if (!isPlayer && attachAiBrain)
             {
                 // 人机与玩家同构：同一个 AbilityCaster，只是输入来自 AIBrain 而不是 GameInput。
-                go.AddComponent<AbilityCaster>();
+                AbilityCaster caster = go.AddComponent<AbilityCaster>();
+                caster.SetSkillRingPalette(GetSkillRingPalette());
                 go.AddComponent<Ring.AI.AIBrain>();
             }
 

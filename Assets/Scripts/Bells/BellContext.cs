@@ -15,7 +15,8 @@ namespace Ring.Bells
             IBellRandom random,
             BellTrackingLedger tracking,
             BellComponentPool pool,
-            BellRules rules)
+            BellRules rules,
+            int playerId = -1)
         {
             Kind = kind;
             Trigger = trigger;
@@ -26,6 +27,7 @@ namespace Ring.Bells
             Tracking = tracking;
             Pool = pool;
             Rules = rules;
+            PlayerId = playerId;
         }
 
         public BellKind Kind { get; }
@@ -46,6 +48,9 @@ namespace Ring.Bells
         public BellComponentPool Pool { get; }
 
         public BellRules Rules { get; }
+
+        /// <summary>本局玩家的参与者 ID（-1 = 尚未开局）；配对时用来避免玩家被留在轮空位。</summary>
+        public int PlayerId { get; }
 
         /// <summary>B7：本次钟声是否为「人为触发」，是则追踪双方受到额外限制。</summary>
         public bool IsHumanInitiated

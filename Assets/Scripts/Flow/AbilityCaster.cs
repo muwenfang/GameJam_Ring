@@ -36,6 +36,18 @@ namespace Ring.Flow
         [Tooltip("施放超我时记录鼠标选点格，供 HUD / 地形技能读取。")]
         private bool logAimPointForSuperego = true;
 
+        /// <summary>
+        /// 无动画增益技能的光圈调色板。由 MatchSpawner 注入同一份实例，
+        /// 因此运行中在 Inspector 改 MatchSpawner 的颜色会立刻作用到所有角色。
+        /// </summary>
+        private SkillRingPalette skillRingColors;
+
+        /// <summary>注入光圈调色板；颜色按「技能所属人设」查，不按施法者形象查。</summary>
+        public void SetSkillRingPalette(SkillRingPalette palette)
+        {
+            skillRingColors = palette;
+        }
+
         public GridCoord LastAimCell { get; private set; }
         public bool HasLastAimCell { get; private set; }
 
@@ -674,9 +686,27 @@ namespace Ring.Flow
             {
                 // 游侠「自然恩赐」：治疗由 activation 在施法瞬间结算，这里只补表现。
                 // 光晕（减伤 1.5s）与治疗分镜一起点亮，玩家才看得出自己进了减伤状态。
-                if (slot == AbilitySlot.Ego && definition.HealAmount > 0f)
+                // 只有「游侠自己的治疗技能」才播游侠光晕；游侠借到钟表回溯时不能套绿色治疗分镜，
+                // 否则技能归属的颜色会被施法者形象带偏。
+                bool playedRangerHeal = false;
+                ElfRangerSpriteAnimation ranger = RangerAnimation;
+                if (ranger != null
+                    && definition.Persona == PersonaId.Ranger
+                    && slot == AbilitySlot.Ego
+                    && definition.HealAmount > 0f)
                 {
-                    RangerAnimation?.PlayHeal(definition.DurationSeconds);
+                    playedRangerHeal = ranger.PlayHeal(definition.DurationSeconds);
+                }
+
+                // 其余自我增益（剑士敛息、蒸汽排气/高性能、钟表回溯……）
+                // 没有专属施法动画，统一在脚下点一圈「技能所属人设」色光圈。
+                // 斯巴达举盾会在 ExecuteAbility 之后播抬盾分镜，属于「已有动画」，不再叠光圈。
+                bool willPlayShieldAnim = definition.Persona == PersonaId.Spartan
+                    && SpartanAnimation != null
+                    && ResolveStanceId(definition, slot) == CombatStances.ShieldWall;
+                if (!playedRangerHeal && !willPlayShieldAnim)
+                {
+                    SpawnSkillRing(definition);
                 }
 
                 FinishCastSession(serial);
@@ -749,6 +779,34 @@ namespace Ring.Flow
             ScheduleTimedResolve(serial, activation.WindupSeconds, resolve);
         }
 
+        /// <summary>
+        /// 自我增益技能没有专属施法动画时的通用反馈：脚下生成光圈。
+        /// 直径按当前格距换算；颜色取「技能所属人设」，而不是施法者形象。
+        /// </summary>
+        private void SpawnSkillRing(AbilityDefinition definition)
+        {
+            if (definition == null || definition.Shape != AbilityShape.Self)
+            {
+                return;
+            }
+
+            Color ringColor = skillRingColors != null
+                ? skillRingColors.Get(definition.Persona)
+                : Color.white;
+            if (ringColor.a <= 0.001f)
+            {
+                return;
+            }
+
+            // 直径比之前放大到 2.8 格，站在人物脚下也能清楚看见一圈外沿。
+            float diameter = Mathf.Max(1.2f, unitsPerCell * 2.8f);
+            float duration = definition.DurationSeconds > 0f
+                ? Mathf.Clamp(definition.DurationSeconds, 1.6f, 2.4f)
+                : 1.8f;
+
+            SkillGroundRing.Spawn(transform, ringColor, diameter, duration);
+        }
+
         // ---------------- 弹道 ----------------
 
         private void SpawnProjectiles(AbilityDefinition definition, AbilitySlot slot, Vec2 direction,
@@ -768,6 +826,10 @@ namespace Ring.Flow
             }
             int tags = (slot == AbilitySlot.BasicAttack ? DamageTags.BasicAttack : DamageTags.Skill)
                 | DamageTags.Projectile;
+
+            // 箭矢是精灵游侠专属表现：不仅要求「技能来自游侠」，
+            // 还要求施法者本人确实挂着游侠的序列帧（拆卡/复制体/其他角色借卡时不会射箭）。
+            bool arrowVisual = definition.Persona == PersonaId.Ranger && RangerAnimation != null;
 
             if (definition.Shape == AbilityShape.Fan && definition.PelletCount > 1)
             {
@@ -793,7 +855,7 @@ namespace Ring.Flow
                     VulnerabilityPercent = definition.DamageTakenBonusPercent,
                     VulnerabilitySeconds = EffectDuration(definition),
                     Slot = (int)slot,
-                    ArrowVisual = definition.Persona == PersonaId.Ranger
+                    ArrowVisual = arrowVisual
                 };
                 projectiles.SpawnFan(template, definition.PelletCount, definition.SpreadDegrees);
                 return;
@@ -822,7 +884,7 @@ namespace Ring.Flow
                 VulnerabilityPercent = definition.DamageTakenBonusPercent,
                 VulnerabilitySeconds = EffectDuration(definition),
                 Slot = (int)slot,
-                ArrowVisual = definition.Persona == PersonaId.Ranger
+                ArrowVisual = arrowVisual
             });
         }
 

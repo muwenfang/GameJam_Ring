@@ -294,6 +294,7 @@ namespace Ring.Flow
                 runtime.ResetRound();
                 runtime.ResetTimer();
                 runtime.TimerEnabled = true;
+                runtime.PlayerId = -1;
             }
 
             CurrentPlan = null;
@@ -394,6 +395,13 @@ namespace Ring.Flow
                 {
                     character.Died += HandleCharacterDied;
                 }
+            }
+
+            // 钟声现在按「先两两分组 → 再抽交换内容 → 最后交换」执行：
+            // 把玩家 id 传给钟声，配对时避免玩家被洗到轮空位。
+            if (bellSystem.Runtime != null)
+            {
+                bellSystem.Runtime.PlayerId = playerId;
             }
 
             // 开局随机分配「位置 / 区域 + 对手」，仍是 3 场 1v1。
@@ -1004,6 +1012,10 @@ namespace Ring.Flow
                 ? ExpandSwaps(swaps, ids)
                 : ArenaPlanGenerator.ShuffleIds(ids, RandomSource);
 
+            // 奇数人时最后一位轮空（可能被 B12 复制体填充）。玩家轮空会让开局看不到敌人，
+            // 所以把玩家从末位换到倒数第二位，让轮空始终落在 AI 身上。
+            KeepPlayerOutOfBye(ordered);
+
             bool allowClone = Flow.State == MatchState.Elimination;
             ArenaPlan previous = CurrentPlan;
             BattleMapId previousPlayerMap = CurrentMap;
@@ -1049,6 +1061,47 @@ namespace Ring.Flow
             {
                 Debug.Log("[流程] 三场 1v1：" + plan.Describe()
                     + (relocate ? "（B8 死亡重分配）" : string.Empty), this);
+            }
+        }
+
+        /// <summary>
+        /// 奇数人时最后一位会轮空。玩家如果被洗到末位，开局就只剩自己、看不到敌人；
+        /// 这里把玩家与倒数第二位交换，保证轮空名额落在 AI 身上。
+        /// </summary>
+        private void KeepPlayerOutOfBye(List<int> ordered)
+        {
+            if (ordered == null || ordered.Count < 3 || (ordered.Count & 1) == 0)
+            {
+                return;
+            }
+
+            int playerId = PlayerId;
+            // 开局时 Flow.NotifyParticipantsSpawned 还没执行，Flow.PlayerId 仍是 -1；
+            // 此时以已经生成好的玩家实例为准，否则轮空保护会在最需要它的开局静默跳过。
+            if (playerId < 0 && spawner != null && spawner.Player != null)
+            {
+                playerId = spawner.Player.Id;
+            }
+            if (playerId < 0)
+            {
+                return;
+            }
+
+            int playerIndex = ordered.IndexOf(playerId);
+            int byeIndex = ordered.Count - 1;
+            if (playerIndex != byeIndex)
+            {
+                return;
+            }
+
+            int swapIndex = byeIndex - 1;
+            ordered[playerIndex] = ordered[swapIndex];
+            ordered[swapIndex] = playerId;
+
+            if (logArenas)
+            {
+                Debug.Log("[流程] 轮空保护：玩家 " + playerId + " 与 " + ordered[playerIndex]
+                    + " 交换位置，轮空交给 AI。", this);
             }
         }
 

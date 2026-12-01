@@ -44,3 +44,5 @@
 - **同一角色的序列帧可能来自不同批次，PPU / pivot / 画布都不同**（剑士：旧批 PPU 100 + 居中 pivot，闪避批 PPU 780 + pivot 0.0625 落脚底）。做动画组件时 `ApplyFrame` 必须按「每套素材自己的 PPU」换算脚底偏移，不能全局写死一个常量；偏移为 0 表示 pivot 已在脚底。
 - **动画组件做左右镜像时不要写 `SpriteRenderer.flipX`**：`CombatBody` 缓存 `facingSign` 且只在符号变化时写 flipX，动画组件私改后，下一次 `SetFacing` 同向会早退不重写，留下持久反向渲染。要镜像就写自己 `transform.localScale.x` 的符号，并在动作结束时由 `ResumeLocomotion` 复位为 +。
 - 动画「打断语义」分两种，不要混：连续攻击打断上一段 → `FireImpact()` 补发（连点不丢伤害）；闪避/主动取消 → 作废不补发（否则等于「按下攻击即命中」，命中帧失效）。
+- **切图前先确认源图是否已有 alpha**：`build_frames.py` 的 `to_rgba` 是「不透明白底源图」专用抠图，对**已带直通 alpha** 的源图会把 alpha=0、RGB=0 的透明区判成不透明（`min(rgb)=0` → alpha≈1），结果是整张画布变成黑框（游侠箭矢即此坑）。直通 alpha 源图直接沿用 alpha，只补 1~2 轮 RGB 外扩防双线性黑边。
+- 本机没有可用图像库（`Pillow` 缺、`cv2` 是空壳、venv 里 `numpy` 只剩空目录、pip 无外网），图像处理走纯标准库 `.tools/elf_ranger/png_io.py`（`decode/encode/alpha_bbox/crop/blit/scale_nearest`）。检查素材「是否整张不透明」最快的方法：统计 alpha 直方图，`min(alpha)>200` 即视为没抠好。

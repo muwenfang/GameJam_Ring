@@ -76,6 +76,61 @@ namespace Ring.Bells
             return PairShuffled(ids, random);
         }
 
+        /// <summary>
+        /// 打乱后两两配对，并保证「受保护角色」不会落在轮空位（人数为奇数时的最后一人）。
+        /// 若受保护者被洗到末位，则与倒数第二位对调：受保护者进入最后一对，被换下者成为轮空。
+        /// 钟声的交换都以这里抽出的配对为单位，不跨对重排。
+        /// </summary>
+        public static IReadOnlyList<BellMatchPair> PairShuffledProtected(
+            IReadOnlyList<int> ids,
+            IBellRandom random,
+            int protectedId,
+            out int leftoverId)
+        {
+            var copy = new List<int>(ids == null ? 0 : ids.Count);
+            if (ids != null)
+            {
+                copy.AddRange(ids);
+            }
+
+            if (random != null)
+            {
+                random.Shuffle(copy);
+            }
+
+            leftoverId = FindLeftoverId(copy);
+            if (copy.Count >= 3 && (copy.Count % 2) == 1 && protectedId >= 0
+                && copy[copy.Count - 1] == protectedId)
+            {
+                int last = copy.Count - 1;
+                int moved = copy[last - 1];
+                copy[last - 1] = copy[last];
+                copy[last] = moved;
+                leftoverId = moved;
+            }
+
+            return PairInOrder(copy);
+        }
+
+        /// <summary>按参与者列表取 ID，交给 <see cref="PairShuffledProtected"/>。</summary>
+        public static IReadOnlyList<BellMatchPair> PairParticipantsProtected(
+            IReadOnlyList<IBellParticipant> participants,
+            IBellRandom random,
+            int protectedId,
+            out int leftoverId)
+        {
+            var ids = new List<int>(participants == null ? 0 : participants.Count);
+            if (participants != null)
+            {
+                for (int i = 0; i < participants.Count; i++)
+                {
+                    ids.Add(participants[i].Id);
+                }
+            }
+
+            return PairShuffledProtected(ids, random, protectedId, out leftoverId);
+        }
+
         /// <summary>落单的人（人数为奇数时的最后一个）；偶数时为 -1。</summary>
         public static int FindLeftoverId(IReadOnlyList<int> ids)
         {

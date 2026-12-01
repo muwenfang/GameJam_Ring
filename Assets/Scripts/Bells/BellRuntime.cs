@@ -120,6 +120,9 @@ namespace Ring.Bells
             }
         }
 
+        /// <summary>本局玩家的参与者 ID（-1 = 尚未开局）；配对时用来避免玩家被留在轮空位。</summary>
+        public int PlayerId { get; set; } = -1;
+
         /// <summary>执行指定种类的钟声。返回本次结果（未执行也会返回结果对象）。</summary>
         public BellResult Ring(BellKind kind, BellTrigger trigger)
         {
@@ -137,7 +140,7 @@ namespace Ring.Bells
             }
 
             var context = new BellContext(
-                kind, trigger, Phase, SequenceNumber + 1, Registry, Random, Tracking, Pool, Rules);
+                kind, trigger, Phase, SequenceNumber + 1, Registry, Random, Tracking, Pool, Rules, PlayerId);
 
             if (!effect.CanExecute(context))
             {

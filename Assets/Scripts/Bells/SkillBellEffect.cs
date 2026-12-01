@@ -3,10 +3,9 @@ using System.Collections.Generic;
 namespace Ring.Bells
 {
     /// <summary>
-    /// B1 技能钟声：与特质钟声同理，但「保持每种等级各一个」。
-    /// 实现方式是按等级分别洗牌、分别发牌 —— 每个等级内部都是一次完整置换，
-    /// 所以只要发牌前每个等级恰好 5 张（5 人设各 1），发牌后依然如此。
-    /// B13 豁免者不参与，B6/B11 导致的持有量差异按量守恒。
+    /// B1 技能钟声：先把可分配的人两两分组，再在每对之间抽一个「双方都持有的等级」，
+    /// 各抽一张互换。每个等级都是一张换一张，「每档各一个」不会被破坏，技能只在同一对内流动。
+    /// B13 豁免者不参与。
     /// </summary>
     public sealed class SkillBellEffect : BellEffectBase
     {
@@ -32,91 +31,99 @@ namespace Ring.Bells
             {
                 return BellResult.CreateNotExecuted(
                     context.Kind, context.Trigger, context.Phase, context.SequenceNumber,
-                    "场上没有可重新分配的技能。");
+                    "场上没有可交换的技能。");
             }
 
             var result = CreateResult(context);
-            var unassigned = new List<SkillCard>();
-            int moved = 0;
 
-            for (int tierIndex = 0; tierIndex < BellCards.Tiers.Length; tierIndex++)
+            // 第一步：两两分组。
+            int leftoverId;
+            IReadOnlyList<BellMatchPair> pairs = BellPairingUtility.PairParticipantsProtected(
+                targets, context.Random, context.PlayerId, out leftoverId);
+
+            var byId = new Dictionary<int, IBellParticipant>(targets.Count);
+            for (int i = 0; i < targets.Count; i++)
             {
-                SkillTier tier = BellCards.Tiers[tierIndex];
-                var pool = new List<SkillCard>(targets.Count);
-                var snapshots = new List<List<SkillCard>>(targets.Count);
+                byId[targets[i].Id] = targets[i];
+            }
 
-                // 1) 收集本等级的技能卡。
-                for (int i = 0; i < targets.Count; i++)
+            var sharedTiers = new List<SkillTier>(BellCards.Tiers.Length);
+            int exchanged = 0;
+            for (int i = 0; i < pairs.Count; i++)
+            {
+                BellMatchPair pair = pairs[i];
+                result.AddPair(pair.FirstId, pair.SecondId);
+                IBellParticipant first = byId[pair.FirstId];
+                IBellParticipant second = byId[pair.SecondId];
+
+                // 第二步：抽「换哪一档」——只在双方都持有的等级里抽。
+                sharedTiers.Clear();
+                for (int t = 0; t < BellCards.Tiers.Length; t++)
                 {
-                    var held = new List<SkillCard>();
-                    IReadOnlyList<SkillCard> skills = targets[i].Skills;
-                    for (int j = 0; j < skills.Count; j++)
+                    SkillTier tier = BellCards.Tiers[t];
+                    if (TryFindSkillOfTier(first, tier, out _) && TryFindSkillOfTier(second, tier, out _))
                     {
-                        if (skills[j].Tier == tier)
-                        {
-                            held.Add(skills[j]);
-                        }
+                        sharedTiers.Add(tier);
                     }
-
-                    snapshots.Add(held);
-                    pool.AddRange(held);
                 }
 
-                if (pool.Count == 0)
+                if (sharedTiers.Count == 0)
+                {
+                    result.AddNote("配对 " + pair + " 没有共同持有的技能等级，这一对不交换。");
+                    continue;
+                }
+
+                SkillTier picked = sharedTiers[context.Random.NextInt(0, sharedTiers.Count)];
+                if (!TryFindSkillOfTier(first, picked, out SkillCard firstCard)
+                    || !TryFindSkillOfTier(second, picked, out SkillCard secondCard))
                 {
                     continue;
                 }
 
-                // 2) 取下来。
-                for (int i = 0; i < targets.Count; i++)
+                // 第三步：把抽中的两张同档技能互换。
+                if (!first.RemoveSkill(firstCard) || !second.RemoveSkill(secondCard))
                 {
-                    for (int j = 0; j < snapshots[i].Count; j++)
-                    {
-                        targets[i].RemoveSkill(snapshots[i][j]);
-                    }
+                    continue;
                 }
 
-                // 3) 该等级内部洗牌后按原持有量发回。
-                context.Random.Shuffle(pool);
-                int index = 0;
-                for (int i = 0; i < targets.Count; i++)
+                if (first.AddSkill(secondCard) && second.AddSkill(firstCard))
                 {
-                    int amount = context.Rules.PreserveCardCounts ? snapshots[i].Count : (i == 0 ? pool.Count : 0);
-                    for (int k = 0; k < amount && index < pool.Count; k++)
-                    {
-                        SkillCard card = pool[index];
-                        index++;
-                        if (targets[i].AddSkill(card))
-                        {
-                            moved++;
-                        }
-                        else
-                        {
-                            unassigned.Add(card);
-                        }
-                    }
+                    exchanged++;
+                    continue;
                 }
 
-                while (index < pool.Count)
-                {
-                    unassigned.Add(pool[index]);
-                    index++;
-                }
-            }
-
-            for (int i = 0; i < unassigned.Count; i++)
-            {
-                context.Pool.AddSkill(unassigned[i]);
+                // 理论不可达；回滚，保证不丢牌。
+                first.RemoveSkill(secondCard);
+                second.RemoveSkill(firstCard);
+                first.AddSkill(firstCard);
+                second.AddSkill(secondCard);
+                result.AddNote("配对 " + pair + " 交换失败，已回滚。");
             }
 
             RecordHoldings(result, targets);
-            result.Summary = "本我 / 自我 / 超我三档分别洗牌，共重新分配 " + moved + " 张技能卡。";
-            if (unassigned.Count > 0)
+            result.Summary = "两两分组 " + pairs.Count + " 组，按对互换 " + exchanged + " 组技能卡（同等级互换）。";
+            if (leftoverId >= 0)
             {
-                result.AddNote("有 " + unassigned.Count + " 张技能卡无人可放，已放入组件池。");
+                result.AddNote("本轮落单者 " + leftoverId + " 没有配对，不参与交换。");
             }
 
             return result;
+        }
+
+        private static bool TryFindSkillOfTier(IBellParticipant participant, SkillTier tier, out SkillCard card)
+        {
+            IReadOnlyList<SkillCard> skills = participant.Skills;
+            for (int i = 0; i < skills.Count; i++)
+            {
+                if (skills[i].Tier == tier)
+                {
+                    card = skills[i];
+                    return true;
+                }
+            }
+
+            card = default;
+            return false;
         }
 
         private static int CountRedistributableSkills(IReadOnlyList<IBellParticipant> targets)

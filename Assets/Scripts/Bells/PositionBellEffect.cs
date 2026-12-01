@@ -3,7 +3,8 @@ using System.Collections.Generic;
 namespace Ring.Bells
 {
     /// <summary>
-    /// B1 位置钟声：场上剩余的人位置互换（= 重新匹配对手）。
+    /// B1 位置钟声：先把在场的人两两分组，配对本身就是本次要交换的「位置」，
+    /// 分组完成后再执行交换（= 重新匹配对手、换区域）。
     /// B8：普通阶段重新匹配后仍是 3 场 1v1。
     /// B12：淘汰制下若剩余人数为奇数，落单者与自己的复制体对决
     ///      （复制体生命与防御比本体低 20%，由上层按 BellCloneRequest 生成）。
@@ -42,43 +43,19 @@ namespace Ring.Bells
 
             var result = CreateResult(context);
 
-            var ids = new List<int>(targets.Count);
-            for (int i = 0; i < targets.Count; i++)
-            {
-                ids.Add(targets[i].Id);
-            }
-
-            // 打乱后的两两配对就是本次的位置互换（重新匹配对手）。
-            IReadOnlyList<BellMatchPair> pairs = BellPairingUtility.PairShuffled(ids, context.Random);
+            // 第一步：两两分组。玩家不会被配对保护丢到轮空位，被换下的人才是轮空。
+            int leftoverId;
+            IReadOnlyList<BellMatchPair> pairs = BellPairingUtility.PairParticipantsProtected(
+                targets, context.Random, context.PlayerId, out leftoverId);
             for (int i = 0; i < pairs.Count; i++)
             {
+                result.AddPair(pairs[i].FirstId, pairs[i].SecondId);
                 result.Swaps.Add(new BellPositionSwap(pairs[i].FirstId, pairs[i].SecondId));
             }
 
-            bool leftover = BellPairingUtility.HasLeftover(targets.Count);
-            if (leftover)
+            // 第二步：落单者按阶段处理（淘汰制生成复制体，普通阶段轮空）。
+            if (leftoverId >= 0)
             {
-                int leftoverId = -1;
-                // 找出没有出现在任何一对里的人。
-                for (int i = 0; i < ids.Count; i++)
-                {
-                    bool paired = false;
-                    for (int j = 0; j < pairs.Count; j++)
-                    {
-                        if (pairs[j].FirstId == ids[i] || pairs[j].SecondId == ids[i])
-                        {
-                            paired = true;
-                            break;
-                        }
-                    }
-
-                    if (!paired)
-                    {
-                        leftoverId = ids[i];
-                        break;
-                    }
-                }
-
                 if (context.Phase == BellPhase.Elimination)
                 {
                     // B12：与自己的复制体对决。
@@ -106,7 +83,7 @@ namespace Ring.Bells
             }
 
             RecordHoldings(result, targets);
-            result.Summary = "位置互换 " + pairs.Count + " 组，重新匹配对手。";
+            result.Summary = "两两分组并互换位置：共 " + pairs.Count + " 组。";
             return result;
         }
     }
