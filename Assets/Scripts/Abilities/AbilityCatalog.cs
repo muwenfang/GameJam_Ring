@@ -376,11 +376,13 @@ namespace Ring.Abilities
         private static void BuildSpartan(List<AbilityDefinition> list)
         {
             {
-                AbilityDefinition d = Define(PersonaId.Spartan, AbilitySlot.Trait, "斯巴达韧性",
-                    "「半举盾」姿态：基础防御 +8；每秒回复 0.5 生命。",
+                AbilityDefinition d = Define(PersonaId.Spartan, AbilitySlot.Trait, "斯巴达的韧性",
+                    "「半举盾」姿态：基础防御 +8；每秒恢复 3% 生命上限（生命 116 时为 3.48/s，随生命上限缩放）。",
                     AbilityShape.None);
                 d.DefenseFlatBonus = 8f;
-                d.HealPerSecond = 0.5f;
+                d.HealPercentPerSecond = 0.03f;
+                d.Notes = "3% 按生命上限结算而不是固定值：复制体生命 −20% 时回复量同步缩水，"
+                    + "避免固定回血在低血量单位上「相对变强」。";
                 list.Add(d);
             }
 
@@ -410,9 +412,9 @@ namespace Ring.Abilities
 
             {
                 AbilityDefinition d = Define(PersonaId.Spartan, AbilitySlot.Ego, "绝对防御",
-                    "「全举盾」2s：正前方 180° 扇形受伤 −90%；自身移速 −50%；禁止普攻与本我技能；可再次点击提前解除；CD 5s。",
+                    "「全举盾」2s：正前方 180° 扇形受伤 −90%；自身移速 −50%；禁止普攻与本我技能；可再次点击提前解除；CD 3s。",
                     AbilityShape.Self);
-                d.CooldownSeconds = 5f;
+                d.CooldownSeconds = 3f;
                 d.DurationSeconds = 2f;
                 d.DamageTakenMultiplier = 0.10f;
                 d.MoveSpeedMultiplier = 0.5f;
@@ -423,7 +425,7 @@ namespace Ring.Abilities
 
             {
                 AbilityDefinition d = Define(PersonaId.Spartan, AbilitySlot.Superego, "狂战",
-                    "投矛前方 5 格（弹速 8 格/s，宽 1 格），首个目标 8 伤害；随后「单刀狂战」3s：防御 −30%，平A 改单刀（射程 1 格、单发 2 伤害、间隔 0.5s）；姿态结束 1.5s「重新装备」硬直（移速 −30%、无法攻击）；CD 6s。",
+                    "投矛前方 5 格（弹速 8 格/s，宽 1 格），首个目标 8 伤害；随后「单刀狂战」3s：防御 −30%、移速 +50%，平A 改单刀（射程 1 格、单发 2 伤害、间隔 0.5s）；姿态结束 1.5s「重新装备」硬直（移速 −30%、无法攻击）；CD 6s。",
                     AbilityShape.Line);
                 d.RangeCells = 5f;
                 d.AreaWidthCells = 1f;
@@ -432,10 +434,13 @@ namespace Ring.Abilities
                 d.CooldownSeconds = 6f;
                 d.DurationSeconds = 3f;
                 d.DefenseMultiplier = 0.7f;
+                d.MoveSpeedMultiplier = 1.5f;
                 d.AttackIntervalOverride = 0.5f;
                 d.BasicAttackDamageOverride = 2f;
                 d.Notes = "单刀射程 1 格与结束后 1.5s 的 −30% 移速/禁止攻击写在描述里："
-                    + "这两项分别属于「平A 覆盖」与「脆弱期」，战斗层按时间轴实现。";
+                    + "这两项分别属于「平A 覆盖」（CombatStances.BerserkSpec.BasicAttackRangeOverride）"
+                    + "与「脆弱期」（BerserkRecovery 姿态），战斗层按时间轴实现。"
+                    + "移速 +50% 由本条定义注册为限时修正，姿态表不重复乘，避免叠成 ×2.25。";
                 list.Add(d);
             }
         }
@@ -553,7 +558,9 @@ namespace Ring.Abilities
                 d.SlowSeconds = 2f;
                 d.AttackSpeedMultiplier = 0.8f;
                 d.DefenseMultiplier = 0.8f;
-                d.Notes = "矩形的「2×4」按「前方 2 格长 × 4 格宽」理解。三条 −20% 都作用在命中目标身上。";
+                d.StatModifiersOnTargets = true;
+                d.Notes = "矩形的「2×4」按「前方 2 格长 × 4 格宽」理解。三条 −20% 都作用在命中目标身上，"
+                    + "持续 2s 与减速同源（战斗层用 SlowSeconds 当目标侧减益时长）。";
                 list.Add(d);
             }
 
@@ -578,7 +585,10 @@ namespace Ring.Abilities
                 d.CooldownSeconds = 6f;
                 d.MoveSpeedMultiplier = 0.6f;
                 d.AttackSpeedMultiplier = 0.6f;
-                d.Notes = "「动作速度」用一个统一倍率近似，具体到读条/起跳由战斗层乘算。";
+                d.StatModifiersOnTargets = true;
+                d.Notes = "「动作速度」用移速 + 攻速两条状态近似：攻速会同时拖慢普攻间隔、技能前摇与起跳时长，"
+                    + "即文档里的「移速、攻速、施法读条、起跳动作均变慢」。"
+                    + "域内目标不含施法者本人（时间场只压制对手）。";
                 list.Add(d);
             }
         }

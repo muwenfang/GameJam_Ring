@@ -159,6 +159,7 @@ namespace Ring.Flow
             // 弹道属于世界，不随施法者死亡而冻结。
             if (projectiles.Count > 0)
             {
+                FollowOwnerForReturningProjectiles();
                 projectileTime += Time.deltaTime;
                 projectiles.Tick(Time.deltaTime, BuildTargetInfos(), HandleProjectileHit);
             }
@@ -172,6 +173,7 @@ namespace Ring.Flow
             }
 
             TickCastState(Time.deltaTime);
+            TickSkillVisual();
 
             GameInput input = GameInput.Instance;
             // AbilityCaster 也可能被场景里的旧对象或 AI 挂载；全局玩家输入只由玩家消费。
@@ -408,6 +410,7 @@ namespace Ring.Flow
         {
             if (castPhase == CastPhase.Idle && !subscribedToDamage)
             {
+                instance?.EndSkillVisual();
                 return;
             }
 
@@ -427,6 +430,28 @@ namespace Ring.Flow
             {
                 body.SetMovementLocked(false);
             }
+
+            // 死亡后立即回到常驻形象：否则尸体会一直停在被临时换上的技能人设上。
+            instance?.EndSkillVisual();
+        }
+
+        /// <summary>
+        /// 未集齐完整人设时，技能结束后恢复常驻形象。
+        /// 必须等施法回到 Idle 且当前动画（举盾/治疗光晕/攻击）播完，否则动画会被拦腰截断。
+        /// </summary>
+        private void TickSkillVisual()
+        {
+            if (instance == null || !instance.SkillVisualActive)
+            {
+                return;
+            }
+
+            if (castPhase != CastPhase.Idle || instance.IsVisualActionActive())
+            {
+                return;
+            }
+
+            instance.EndSkillVisual();
         }
 
         private void CancelCasterAction()
@@ -565,6 +590,9 @@ namespace Ring.Flow
 
                 return false;
             }
+
+            // 未集齐完整人设时：临时切到技能所属人设的形象，才能播到对应的攻击/冲刺/治疗动画。
+            instance.BeginSkillVisual(definition.Persona);
 
             // 钟表师「回溯」：回复上限 25 由快照回滚统一结算，不能再叠加一次通用治疗。
             bool isClockmakerRewind = definition.Persona == PersonaId.Clockmaker
@@ -889,6 +917,78 @@ namespace Ring.Flow
         }
 
         /// <summary>
+        /// 时钟飞刃：把普攻槽冷却抬到「去程 + 回程」的飞行时间，
+        /// 让冷却环读数、AI 判断与 <see cref="BasicAttack"/> 的拒绝口径保持一致。
+        /// </summary>
+        private void LockBasicAttackUntilBladeReturns(AbilityDefinition definition)
+        {
+            if (instance == null || instance.Abilities == null)
+            {
+                return;
+            }
+
+            float speed = Mathf.Max(0.1f, definition.ProjectileSpeed);
+            float distance = Mathf.Max(1f, definition.RangeCells);
+            if (instance.Derived.AttackRangeCells > distance)
+            {
+                distance = instance.Derived.AttackRangeCells;
+            }
+
+            instance.Abilities.LockSlot(AbilitySlot.BasicAttack, 2f * distance / speed);
+        }
+
+        /// <summary>
+        /// 折返弹（时钟飞刃）的归位点跟着持有者走：否则人一边走一边接刀，刀会飞回发射瞬间的坐标。
+        /// 只改 Origin，去程的判定（MaxDistance）不受影响。
+        /// </summary>
+        private void FollowOwnerForReturningProjectiles()
+        {
+            IReadOnlyList<ProjectileState> all = projectiles.All;
+            if (all.Count == 0)
+            {
+                return;
+            }
+
+            Vec2 origin = ToVec2(transform.position);
+            for (int i = 0; i < all.Count; i++)
+            {
+                ProjectileState state = all[i];
+                if (state == null || state.Finished || !state.Spec.Returns)
+                {
+                    continue;
+                }
+
+                if (state.Spec.OwnerId == instance.Id)
+                {
+                    state.Spec.Origin = origin;
+                }
+            }
+        }
+
+        /// <summary>普攻折返弹是否仍在场上（还没回到持有者手里）。</summary>
+        private bool HasReturningBasicAttackInFlight()
+        {
+            IReadOnlyList<ProjectileState> all = projectiles.All;
+            for (int i = 0; i < all.Count; i++)
+            {
+                ProjectileState state = all[i];
+                if (state == null || state.Finished)
+                {
+                    continue;
+                }
+
+                if (state.Spec.Returns
+                    && state.Spec.Slot == (int)AbilitySlot.BasicAttack
+                    && state.Spec.OwnerId == instance.Id)
+                {
+                    return true;
+                }
+            }
+
+            return false;
+        }
+
+        /// <summary>
         /// 游侠「缚地荆棘」：在以瞄准点为中心的位置生成 3×1 荆棘地形。
         /// 地形本身不结算伤害，缠绕由 <see cref="ElfRangerBrambleZone"/> 在目标离开时施加。
         /// </summary>
@@ -1062,8 +1162,9 @@ namespace Ring.Flow
         }
 
         /// <summary>
-        /// 范围技能的目标侧动作速度修正（钟表师「慢摆」：移速/攻速 ×0.6）。
-        /// 定义为倍率，状态里存增量，故 0.6 → Value = -0.4。
+        /// 范围技能的目标侧动作速度修正（钟表师「慢摆」×0.6、「催龄」各 −20%）。
+        /// 定义为倍率，状态里存增量，故 0.6 → Value = -0.4；防御走「削防」而不是负的防御增益。
+        /// 时长优先取 SlowSeconds（催龄的 2s 是「三条减益同时生效」），没有再退回技能时长。
         /// </summary>
         private void ApplyAreaActionSpeed(AbilityDefinition definition, CharacterInstance victim, float duration)
         {
@@ -1072,10 +1173,54 @@ namespace Ring.Flow
                 return;
             }
 
-            ApplyActionSpeedStatus(victim, "slowfield.move", "慢摆·移速",
+            if (definition.SlowSeconds > duration)
+            {
+                duration = definition.SlowSeconds;
+            }
+
+            // 状态 id 带上「人设 + 槽位」，催龄与慢摆各自独立计时；
+            // 名字取技能名，状态栏里直接显示「催龄·移速 / 慢摆·攻速」。
+            string idPrefix = "area." + (int)definition.Persona + "." + (int)definition.Slot + ".";
+            string namePrefix = string.IsNullOrEmpty(definition.AbilityName) ? "范围" : definition.AbilityName;
+
+            ApplyActionSpeedStatus(victim, idPrefix + "move", namePrefix + "·移速",
                 StatusKind.MoveSpeed, definition.MoveSpeedMultiplier, duration);
-            ApplyActionSpeedStatus(victim, "slowfield.attack", "慢摆·攻速",
+            ApplyActionSpeedStatus(victim, idPrefix + "attack", namePrefix + "·攻速",
                 StatusKind.AttackSpeed, definition.AttackSpeedMultiplier, duration);
+            ApplyDefenseShredStatus(victim, definition, idPrefix + "defense", namePrefix + "·削防", duration);
+        }
+
+        /// <summary>防御倍率 → 削防状态（0.8 → 防御 −20%）。</summary>
+        private void ApplyDefenseShredStatus(CharacterInstance victim, AbilityDefinition definition,
+            string id, string displayName, float duration)
+        {
+            if (victim == null || definition == null || duration <= 0f)
+            {
+                return;
+            }
+
+            float multiplier = definition.DefenseMultiplier;
+            if (multiplier <= 0f || CombatMath.Approximately(multiplier, 1f))
+            {
+                return;
+            }
+
+            float shred = Mathf.Clamp01(1f - multiplier);
+            if (shred <= 0.0001f)
+            {
+                return;
+            }
+
+            victim.ApplyStatus(new CombatStatusSpec
+            {
+                Id = id,
+                DisplayName = displayName,
+                Kind = StatusKind.DefenseShred,
+                Value = shred,
+                Duration = duration,
+                SourceId = instance.Id,
+                IsDebuff = true
+            });
         }
 
         private void ApplyActionSpeedStatus(CharacterInstance victim, string id, string displayName,
@@ -1305,6 +1450,18 @@ namespace Ring.Flow
                 return false;
             }
 
+            // 时钟飞刃「未回归前不能发出第二次攻击」：冷却已按飞行时间抬过一次，这里兜底，
+            // 覆盖「射程被卡牌抬高、实际飞行时间比表内更长」以及弹丸没被回收的情况。
+            if (HasReturningBasicAttackInFlight())
+            {
+                if (logCasts)
+                {
+                    Debug.Log("[技能] 时钟飞刃尚未回归，无法再次攻击", this);
+                }
+
+                return false;
+            }
+
             AbilityActivation activation = instance.Abilities.TryActivate(AbilitySlot.BasicAttack);
             if (!activation.Success)
             {
@@ -1316,6 +1473,9 @@ namespace Ring.Flow
             {
                 return false;
             }
+
+            // 未集齐完整人设时：平A 也临时切到攻击卡所属人设的形象（游侠普攻要射箭）。
+            instance.BeginSkillVisual(definition.Persona);
 
             // 点击只负责「通知释放攻击」：挥砍方向沿用角色当前朝向（A/D 决定的左右），
             // 鼠标在另一侧也不转身。结算要等动画命中帧，这里把方向锁在按下瞬间。
@@ -1351,8 +1511,25 @@ namespace Ring.Flow
                 return true;
             }
 
+            // 无专属序列帧的远程平A（时钟飞刃）：不能按下的同一帧就出膛，
+            // 用一段短延迟还原表里的 0.2s 前摇。
+            if (definition.ProjectileSpeed > 0f && definition.WindupSeconds > 0.0001f)
+            {
+                StartCoroutine(DeferredBasicAttackRelease(definition.WindupSeconds, resolve));
+                return true;
+            }
+
             resolve();
             return true;
+        }
+
+        /// <summary>把「按下 → 出膛」之间补回前摇时长（攻速会缩短它，与技能前摇同口径）。</summary>
+        private IEnumerator DeferredBasicAttackRelease(float windup, System.Action resolve)
+        {
+            float actionSpeed = instance != null ? instance.Derived.ActionSpeedMultiplier : 1f;
+            float seconds = actionSpeed > 0.01f ? windup / actionSpeed : windup;
+            yield return new WaitForSeconds(seconds);
+            resolve?.Invoke();
         }
 
         private void ResolveBasicAttack(AbilityDefinition definition, Vec2 aimedDirection)
@@ -1375,6 +1552,19 @@ namespace Ring.Flow
             {
                 SpawnProjectiles(definition, AbilitySlot.BasicAttack, aimedDirection,
                     instance.Derived.AttackRangeCells);
+                return;
+            }
+
+            // 时钟飞刃（Returns = 折返弹）：必须有真实弹道，否则「去程 4 + 回程 4」与
+            // 「回归前禁止二次攻击」两条规格都落不了地 —— 以前它会退化成 5 格瞬发单体伤害。
+            // 施法者挂着游侠箭矢素材与否只影响画成箭还是画成光点，不影响判定。
+            bool rangedBasic = definition.ProjectileSpeed > 0f
+                && (definition.Shape == AbilityShape.Line || definition.Shape == AbilityShape.Fan);
+            if (rangedBasic && definition.Returns)
+            {
+                SpawnProjectiles(definition, AbilitySlot.BasicAttack, aimedDirection,
+                    instance.Derived.AttackRangeCells);
+                LockBasicAttackUntilBladeReturns(definition);
                 return;
             }
 
@@ -1759,14 +1949,17 @@ namespace Ring.Flow
         private static Vec2 ToVec2(Vector2 value) => new Vec2(value.x, value.y);
         private static Vec2 ToVec2(Vector3 value) => new Vec2(value.x, value.y);
 
-        // 形象会随特质换人设，旧的序列帧组件会被销毁：缓存引用变成 Unity null 时重新找。
+        // 形象会随技能/集齐状态切换，旧序列帧组件会先被 disabled、帧末销毁：
+        // 缓存只在「仍然启用」时复用，否则重新找当前形象上启用的组件。
         private SwordsmanSpriteAnimation SwordAnimation
         {
             get
             {
-                if (swordAnimation == null)
+                if (swordAnimation == null || !swordAnimation.enabled)
                 {
-                    swordAnimation = GetComponentInChildren<SwordsmanSpriteAnimation>();
+                    swordAnimation = instance != null
+                        ? instance.GetVisualComponent<SwordsmanSpriteAnimation>()
+                        : GetComponentInChildren<SwordsmanSpriteAnimation>();
                 }
 
                 return swordAnimation;
@@ -1777,9 +1970,11 @@ namespace Ring.Flow
         {
             get
             {
-                if (spartanAnimation == null)
+                if (spartanAnimation == null || !spartanAnimation.enabled)
                 {
-                    spartanAnimation = GetComponentInChildren<SpartanSpriteAnimation>();
+                    spartanAnimation = instance != null
+                        ? instance.GetVisualComponent<SpartanSpriteAnimation>()
+                        : GetComponentInChildren<SpartanSpriteAnimation>();
                 }
 
                 return spartanAnimation;
@@ -1790,9 +1985,11 @@ namespace Ring.Flow
         {
             get
             {
-                if (rangerAnimation == null)
+                if (rangerAnimation == null || !rangerAnimation.enabled)
                 {
-                    rangerAnimation = GetComponentInChildren<ElfRangerSpriteAnimation>();
+                    rangerAnimation = instance != null
+                        ? instance.GetVisualComponent<ElfRangerSpriteAnimation>()
+                        : GetComponentInChildren<ElfRangerSpriteAnimation>();
                 }
 
                 return rangerAnimation;
@@ -1831,12 +2028,12 @@ namespace Ring.Flow
         // ---------------- 动作表现（与判定对齐） ----------------
 
         /// <summary>
-        /// 用「施法者自己」的序列帧播一次攻击表现，命中帧再回调结算。
+        /// 用「施法者当前形象」的序列帧播一次攻击表现，命中帧再回调结算。
         ///
-        /// 关键点：动画按**施法者**选，不按技能的来源人设选。
-        /// 拆卡混装是本作核心机制——剑客完全可以装着别人的本我技能，
-        /// 若这里按 definition.Persona 选动画，剑客放别人的技能就一套动作都没有，
-        /// 玩家只看到血条掉了、人没动，表现为「技能没反应」。
+        /// 未集齐完整人设时，Cast/BasicAttack 已先调 BeginSkillVisual 把形象临时切到
+        /// 技能所属人设（无美术的蒸汽机械师/钟表师保持默认剑士占位），所以这里播到的
+        /// 就是技能人设的动画；集齐完整人设时形象常驻本命，按本命全套动画播。
+        /// 拆卡混装机制不变：决定临时形象的是技能归属，而不是施法者原本的形象。
         /// </summary>
         private bool TryPlayCasterAction(System.Action onImpact)
         {

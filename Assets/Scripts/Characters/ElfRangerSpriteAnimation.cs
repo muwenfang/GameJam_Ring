@@ -283,6 +283,15 @@ namespace Ring.Characters
             ResumeLocomotion();
         }
 
+        /// <summary>
+        /// 换形前补发尚未结算的命中，避免切换形象时丢掉这次伤害。
+        /// 没有待结算命中（闪避、取消后的动作）时什么也不做。
+        /// </summary>
+        public void FlushPendingImpact()
+        {
+            FireImpact();
+        }
+
         /// <summary>外部重建 Visual 后重新绑定渲染器并套用当前状态帧。</summary>
         public void RefreshVisual()
         {

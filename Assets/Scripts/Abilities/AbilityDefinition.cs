@@ -44,6 +44,8 @@ namespace Ring.Abilities
     ///   · <see cref="AbilityShape.Self"/> 的技能，治疗/减伤/倍率类字段是**自己**的增益；
     ///   · 其余形状（矩形/扇形/直线/圆形/地面）的这些字段修饰的是**命中目标**（例如催龄的
     ///     攻速/防御 −20%）；控制类字段（减速/眩晕/定身/击退）永远作用于目标。
+    ///   · 混合技能（狂战：投矛 Line + 自身狂战）用 <see cref="StatModifiersOnTargets"/> 显式区分：
+    ///     置 true 表示倍率只挂目标，false（默认）表示同时挂施法者。
     /// 这套约定让「一条数据同时描述施法者与受害者」变得可判定，后续战斗层照此执行即可。
     /// </summary>
     [Serializable]
@@ -118,6 +120,14 @@ namespace Ring.Abilities
         // ---------- 治疗与增益 ----------
         public float HealAmount;
         public float HealPerSecond;
+
+        /// <summary>
+        /// 按生命上限百分比计算的每秒回复（斯巴达韧性 3% 填 0.03）。
+        /// 与 <see cref="HealPerSecond"/> 相加：角色生命上限变化（复制体 −20%）时回复量同步缩放，
+        /// 不会像固定值那样在复制体上「相对变强」。
+        /// </summary>
+        public float HealPercentPerSecond;
+
         public float ShieldAmount;
         public float ShieldSeconds;
 
@@ -147,6 +157,15 @@ namespace Ring.Abilities
 
         /// <summary>覆盖平A伤害（狂战单刀 2 点）。</summary>
         public float BasicAttackDamageOverride;
+
+        /// <summary>
+        /// 倍率字段（移速/攻速/防御）只作用于**命中目标**，不给施法者挂同名限时修正。
+        ///
+        /// 默认 false = 倾向施法者（自我增益、狂战这种「投矛 + 自身狂战」的混合技能）。
+        /// 催龄、慢摆这类「削弱敌人」的技能必须置 true，否则施法者会吃到自己那 0.8 / 0.6 倍率。
+        /// 依据见类注释的「增益/减益归属约定」：非 Self 形状的倍率默认描述目标。
+        /// </summary>
+        public bool StatModifiersOnTargets;
 
         // ---------- 层数 / 计数 ----------
         public int MaxStacks;
@@ -248,6 +267,7 @@ namespace Ring.Abilities
             DamageTakenBonusPercent = other.DamageTakenBonusPercent;
             HealAmount = other.HealAmount;
             HealPerSecond = other.HealPerSecond;
+            HealPercentPerSecond = other.HealPercentPerSecond;
             ShieldAmount = other.ShieldAmount;
             ShieldSeconds = other.ShieldSeconds;
             DamageReductionBonus = other.DamageReductionBonus;
@@ -259,6 +279,7 @@ namespace Ring.Abilities
             DefenseFlatBonus = other.DefenseFlatBonus;
             AttackIntervalOverride = other.AttackIntervalOverride;
             BasicAttackDamageOverride = other.BasicAttackDamageOverride;
+            StatModifiersOnTargets = other.StatModifiersOnTargets;
             MaxStacks = other.MaxStacks;
             StackDurationSeconds = other.StackDurationSeconds;
             StackDamageBonus = other.StackDamageBonus;

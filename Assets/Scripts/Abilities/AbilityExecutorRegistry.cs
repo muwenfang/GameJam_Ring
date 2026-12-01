@@ -252,6 +252,7 @@ namespace Ring.Abilities
             var b = new StringBuilder();
             Append(b, "治疗", d.HealAmount);
             Append(b, "每秒回复", d.HealPerSecond, "/s");
+            Append(b, "每秒回复", d.HealPercentPerSecond * 100f, "%生命/s");
             Append(b, "护盾", d.ShieldAmount);
             Append(b, "护盾时长", d.ShieldSeconds, "s");
             return b.ToString();
@@ -569,7 +570,7 @@ namespace Ring.Abilities
             }
 
             // ⑩ 治疗与护盾
-            if (d.HealAmount > 0f || d.HealPerSecond > 0f || d.ShieldAmount > 0f)
+            if (d.HealAmount > 0f || d.HealPerSecond > 0f || d.HealPercentPerSecond > 0f || d.ShieldAmount > 0f)
             {
                 refs.Add(new AbilityEffectRef(AbilityEffectId.HealShield, AbilityEffectScope.Self, d.HealAmount));
             }

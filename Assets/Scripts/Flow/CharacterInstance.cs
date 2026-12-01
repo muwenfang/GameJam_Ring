@@ -23,9 +23,9 @@ namespace Ring.Flow
         [SerializeField] private bool isPlayer;
         [SerializeField] private PersonaId persona = PersonaId.Swordsman;
 
-        /// <summary>已构建形象所用的人设；和「特质决定的人设」不一致时重建视觉。</summary>
-        private PersonaId visualPersona = PersonaId.Swordsman;
-        private bool visualBuilt;
+        /// <summary>临时技能形象：未集齐完整人设时，使用某人设技能期间临时切到那个人设。</summary>
+        private bool skillVisualActive;
+        private PersonaId skillVisualPersona = PersonaId.Swordsman;
 
         [Header("血量（运行时）")]
         [SerializeField] private float maxHealth = 100f;
@@ -210,10 +210,130 @@ namespace Ring.Flow
             }
         }
 
-        /// <summary>当前形象实际使用的人设（没有专属序列帧的人设统一借剑士占位）。</summary>
+        /// <summary>
+        /// 当前形象实际使用的人设：临时技能形象优先，否则用常驻形象。
+        /// 没有专属序列帧的人设统一借剑士占位。
+        /// </summary>
         public PersonaId VisualPersona
         {
-            get { return ResolveVisualPersona(TraitPersona); }
+            get { return skillVisualActive ? ResolveVisualPersona(skillVisualPersona) : BaseVisualPersona; }
+        }
+
+        /// <summary>
+        /// 常驻形象（不施放技能时的样子）：
+        /// 未集齐完整人设 → 默认形象，暂借剑士占位（待机/跑动/跳跃/闪避）；
+        /// 集齐完整人设 → 拼成的那套人设，使用它的全套动画资源。
+        /// </summary>
+        public PersonaId BaseVisualPersona
+        {
+            get
+            {
+                if (!HasCompleteSet)
+                {
+                    return PersonaId.Swordsman;
+                }
+
+                return ResolveVisualPersona(CompletedPersona);
+            }
+        }
+
+        /// <summary>该人设是否已有可播放的序列帧资源（决定技能要不要临时切形象）。</summary>
+        public static bool HasPersonaArt(PersonaId source)
+        {
+            return source == PersonaId.Swordsman
+                   || source == PersonaId.Spartan
+                   || source == PersonaId.Ranger;
+        }
+
+        /// <summary>当前是否正挂着「临时技能形象」。</summary>
+        public bool SkillVisualActive
+        {
+            get { return skillVisualActive; }
+        }
+
+        public PersonaId SkillVisualPersona
+        {
+            get { return skillVisualPersona; }
+        }
+
+        /// <summary>
+        /// 使用某个技能前调用：未集齐完整人设时，临时切到技能所属人设的形象，
+        /// 让对应动画组件（攻击/冲刺/治疗/举盾等）能够播放。
+        /// 返回是否真的发生了切换。
+        /// </summary>
+        public bool BeginSkillVisual(PersonaId skillPersona)
+        {
+            // 集齐完整人设后直接用本命全套动画，不再为技能切形。
+            if (HasCompleteSet || !HasPersonaArt(skillPersona))
+            {
+                return false;
+            }
+
+            // 已经是目标形象（常驻或临时）：不必重建，避免白拆一次动画组件。
+            if (VisualPersona == skillPersona)
+            {
+                return false;
+            }
+
+            // 换形会取消当前组件的动作（组件本身只是被禁用）：先把还没结算的命中补发掉，
+            // 避免这一次技能损失一次伤害。
+            FlushVisualActionImpact();
+
+            skillVisualActive = true;
+            skillVisualPersona = skillPersona;
+            BuildVisual();
+            return true;
+        }
+
+        /// <summary>技能表现结束（施法回到 Idle 且动画播完）后恢复常驻形象。</summary>
+        public void EndSkillVisual()
+        {
+            if (!skillVisualActive)
+            {
+                return;
+            }
+
+            skillVisualActive = false;
+            BuildVisual();
+        }
+
+        /// <summary>当前形象上是否有动作动画正在播放（攻击、举盾、治疗光晕、闪避等）。</summary>
+        public bool IsVisualActionActive()
+        {
+            Transform visual = GetVisualTransform();
+            if (visual == null)
+            {
+                return false;
+            }
+
+            SwordsmanSpriteAnimation sword = GetEnabledComponent<SwordsmanSpriteAnimation>(visual);
+            if (sword != null && sword.IsActing)
+            {
+                return true;
+            }
+
+            SpartanSpriteAnimation spartan = GetEnabledComponent<SpartanSpriteAnimation>(visual);
+            if (spartan != null && spartan.IsActing && !spartan.IsJumping && !spartan.IsDodging)
+            {
+                return true;
+            }
+
+            ElfRangerSpriteAnimation ranger = GetEnabledComponent<ElfRangerSpriteAnimation>(visual);
+            if (ranger != null && (ranger.IsActing || ranger.IsHaloActive))
+            {
+                return true;
+            }
+
+            return false;
+        }
+
+        /// <summary>
+        /// 取当前形象上处于启用状态的动画组件。
+        /// 三套组件常驻在 Visual 上，只有当前形象那一套 enabled；取用必须按启用状态过滤。
+        /// </summary>
+        public T GetVisualComponent<T>() where T : Component
+        {
+            return GetEnabledComponent<T>(GetVisualTransform());
         }
 
         /// <summary>
@@ -230,6 +350,62 @@ namespace Ring.Flow
                     return source;
                 default:
                     return PersonaId.Swordsman;
+            }
+        }
+
+        private Transform GetVisualTransform()
+        {
+            Transform jumpOffset = transform.Find("JumpOffset");
+            return jumpOffset != null ? jumpOffset.Find("Visual") : null;
+        }
+
+        private static T GetEnabledComponent<T>(Transform root) where T : Component
+        {
+            if (root == null)
+            {
+                return null;
+            }
+
+            T[] components = root.GetComponentsInChildren<T>(true);
+            for (int i = 0; i < components.Length; i++)
+            {
+                T component = components[i];
+                if (component == null)
+                {
+                    continue;
+                }
+
+                if (component is Behaviour behaviour && !behaviour.enabled)
+                {
+                    continue;
+                }
+
+                return component;
+            }
+
+            return null;
+        }
+
+        /// <summary>换形前补发当前组件上尚未结算的命中（闪避/取消语义除外，由组件自己判断）。</summary>
+        private void FlushVisualActionImpact()
+        {
+            Transform visual = GetVisualTransform();
+            SwordsmanSpriteAnimation sword = GetEnabledComponent<SwordsmanSpriteAnimation>(visual);
+            if (sword != null)
+            {
+                sword.FlushPendingImpact();
+            }
+
+            SpartanSpriteAnimation spartan = GetEnabledComponent<SpartanSpriteAnimation>(visual);
+            if (spartan != null)
+            {
+                spartan.FlushPendingImpact();
+            }
+
+            ElfRangerSpriteAnimation ranger = GetEnabledComponent<ElfRangerSpriteAnimation>(visual);
+            if (ranger != null)
+            {
+                ranger.FlushPendingImpact();
             }
         }
 
@@ -948,7 +1124,7 @@ namespace Ring.Flow
             }
         }
 
-        // ---------- 视觉构建（形象跟随特质） ----------
+        // ---------- 视觉构建（集齐前默认形象 → 技能临时形象；集齐后本命全套） ----------
 
         private void BuildVisual()
         {
@@ -982,139 +1158,89 @@ namespace Ring.Flow
 
             renderer.sortingOrder = isPlayer ? 10 : 5;
 
-            // 形象跟着「特质」走：特质属于什么人设，就用什么人设的序列帧。
+            // 形象规则：
+            // 1) 未集齐完整人设：常驻默认形象（暂借剑士占位），放技能时由 BeginSkillVisual 临时切形；
+            // 2) 集齐完整人设：常驻该人设，直接使用全套动画资源。
             // 颜色、尺寸与脚底对齐全部交给动画组件接管，这里不能再套占位色块。
             PersonaId target = VisualPersona;
 
-            if (visualBuilt && target == visualPersona)
-            {
-                // 人设没变（提升为玩家、换牌但特质未变）：让现有组件重新套一次状态。
-                RefreshVisualAnimation(go, target);
-                return;
-            }
-
-            // 人设变了：清掉旧的表现层（动画组件 + 它们自己生成的子物体），避免两套动画
-            // 抢同一个 SpriteRenderer，也避免旧组件的残留子物体（如游侠的光晕）留在场上。
-            ClearVisualExtras(go);
-            renderer.sprite = null;
-            renderer.color = Color.white;
-            go.transform.localPosition = Vector3.zero;
-            go.transform.localScale = Vector3.one;
-
-            // 新渲染器默认朝右；CombatBody 只在朝向真发生翻转时才写 flipX，这里补一次。
-            CombatBody combatBody = Body;
-            if (combatBody != null)
-            {
-                renderer.flipX = combatBody.FacingSign < 0;
-            }
-
-            visualPersona = target;
-            visualBuilt = true;
             RefreshVisualAnimation(go, target);
         }
 
-        /// <summary>给 Visual 挂上（或刷新）该人设的序列帧组件。</summary>
-        private static void RefreshVisualAnimation(GameObject visual, PersonaId target)
+        /// <summary>
+        /// 让 Visual 上只有目标人设的序列帧组件处于启用状态，并刷新它的当前帧。
+        /// 组件不销毁、只切换 enabled：
+        /// 1) 同一帧内连续换形（技能连发）不会撞上 DisallowMultipleComponent 的延迟销毁；
+        /// 2) 不必每次换形都重新 AddComponent（会重新 Load 帧资源），换形开销只剩状态切换。
+        /// </summary>
+        private void RefreshVisualAnimation(GameObject visual, PersonaId target)
         {
+            Transform visualTransform = visual.transform;
+            var sword = visualTransform.GetComponent<SwordsmanSpriteAnimation>();
+            var spartan = visualTransform.GetComponent<SpartanSpriteAnimation>();
+            var ranger = visualTransform.GetComponent<ElfRangerSpriteAnimation>();
+
+            if (sword != null && target != PersonaId.Swordsman)
+            {
+                // 先停动作再禁用：禁用组件不会停协程，旧动作仍会继续写渲染器。
+                sword.CancelAction();
+                sword.enabled = false;
+            }
+
+            if (spartan != null && target != PersonaId.Spartan)
+            {
+                spartan.CancelAction();
+                spartan.enabled = false;
+            }
+
+            if (ranger != null && target != PersonaId.Ranger)
+            {
+                ranger.StopHalo();
+                ranger.CancelAction();
+                ranger.enabled = false;
+            }
+
             switch (target)
             {
                 case PersonaId.Spartan:
-                {
-                    var animation = visual.GetComponent<SpartanSpriteAnimation>();
-                    if (animation == null)
+                    if (spartan == null)
                     {
                         // AddComponent 会立即触发 Awake，由组件自己加载帧并套用脚底对齐。
                         visual.AddComponent<SpartanSpriteAnimation>();
                     }
                     else
                     {
-                        animation.RefreshVisual();
+                        spartan.enabled = true;
+                        spartan.RefreshVisual();
                     }
 
                     return;
-                }
 
                 case PersonaId.Ranger:
-                {
-                    var animation = visual.GetComponent<ElfRangerSpriteAnimation>();
-                    if (animation == null)
+                    if (ranger == null)
                     {
                         visual.AddComponent<ElfRangerSpriteAnimation>();
                     }
                     else
                     {
-                        animation.RefreshVisual();
+                        ranger.enabled = true;
+                        ranger.RefreshVisual();
                     }
 
                     return;
-                }
 
                 default:
-                {
-                    var animation = visual.GetComponent<SwordsmanSpriteAnimation>();
-                    if (animation == null)
+                    if (sword == null)
                     {
                         visual.AddComponent<SwordsmanSpriteAnimation>();
                     }
                     else
                     {
-                        animation.RefreshVisual();
+                        sword.enabled = true;
+                        sword.RefreshVisual();
                     }
 
                     return;
-                }
-            }
-        }
-
-        /// <summary>
-        /// 换人设时清掉 Visual 上的旧表现层：动画组件自己生成的表现子物体（如游侠的 Halo），
-        /// 以及除 Transform / SpriteRenderer 之外的所有组件。
-        /// 这里不逐个枚举动画组件类型——以后新人设自带新的表现组件时不用回头改这里。
-        /// </summary>
-        private static void ClearVisualExtras(GameObject visual)
-        {
-            for (int i = visual.transform.childCount - 1; i >= 0; i--)
-            {
-                DestroyVisualObject(visual.transform.GetChild(i).gameObject);
-            }
-
-            Component[] components = visual.GetComponents<Component>();
-            for (int i = 0; i < components.Length; i++)
-            {
-                Component component = components[i];
-                if (component == null || component is Transform || component is SpriteRenderer)
-                {
-                    continue;
-                }
-
-                if (component is Behaviour behaviour)
-                {
-                    // 先停掉，避免等 Destroy 真正生效前它又跑一帧 Update。
-                    behaviour.enabled = false;
-                }
-
-                DestroyVisualObject(component);
-            }
-        }
-
-        /// <summary>
-        /// 运行期一律 Destroy：钟声可能从物理/触发回调里触发，那里不允许 DestroyImmediate；
-        /// 编辑期（编辑器里预览构建形象）只能 DestroyImmediate。
-        /// </summary>
-        private static void DestroyVisualObject(UnityEngine.Object target)
-        {
-            if (target == null)
-            {
-                return;
-            }
-
-            if (Application.isPlaying)
-            {
-                UnityEngine.Object.Destroy(target);
-            }
-            else
-            {
-                UnityEngine.Object.DestroyImmediate(target);
             }
         }
 

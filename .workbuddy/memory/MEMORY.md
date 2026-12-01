@@ -5,6 +5,7 @@
 - **渲染层级（Sorting Order）固定口径**：`battleCanvas` / `MainMenu` = 0、`HudCanvas` = 90、`RingCanvas`（运行时 HUD/结算）= 100、`TopCanvas` = **1000（常驻置顶）**。
 - **`TopCanvas` 是顶层界面容器**：常驻 `SetActive(true)`、Sorting Order 恒为 1000，**永不隐藏、永不还原层级**；其下的设置 / 结算 / 改键 / 提示等界面各自开合。新增顶层界面直接挂到它下面，不要再去抬 `mainMenuCanvas.sortingOrder`。
 - **HUD 血条下方是「五个技能槽」**：固定 5 格，顺序 = `AbilitySlots.All`（特质→普攻→本我→自我→超我），每格显示该槽装的人设名，空格显示灰色槽位名；数据源是 `CharacterInstance.Loadout`。槽数不要做成可配（`maxTraitSlots` 已删）。手搭时格子可单行（1 个 Text「特质 剑客」）或两行（Caption + Label），不足 5 个由运行时补建。
+- **技能槽冷却 = 每格下的两个可选子物体**：`CooldownMask`（Image，铺满，`Filled`/`Vertical`/原点 Bottom，负责变灰）+ `Cooldown`（Text，铺满居中，剩余秒数），顺序必须「蒙版在前、秒数在后，且都在 Label 之后」。缺件按 `buildCooldownIfMissing`（默认开）运行时补建；补建蒙版时用 `SetSiblingIndex` 插到秒数前。**认槽位时必须把 `Cooldown` 这个 Text 排除**，否则单行式格子会被误判成两行式。数据源 `Abilities.GetCooldownRemaining`，分母缓存 `cooldownTotals`；普攻默认不参与（`cooldownIncludeBasicAttack`）。
 - **界面切换 = 单场景 + 整块 Canvas 显隐**，不换 Scene。`HideMenu()` 直接关整个主菜单 Canvas（不要只关直接子物体，快照漏项会让全屏背景残留）。
 - **遮挡排查口径**：地图与角色是 `BattleMaps` 下的世界空间 `SpriteRenderer`（order 约 -20/-10/-4），由 Main Camera 渲染；所有 UI Canvas 都是 Screen Space - Overlay，**永远画在相机之上**。出现「主菜单正常、开局后战场看不到」时，先找「未隐藏的不透明全屏 Overlay Image」，而不是查流程/生成日志。
 
@@ -27,6 +28,26 @@
 - **2026-11-30 起力士（Strongman）已整体移除**：`PersonaId` 0..4 共 5 人（剑客 / 蒸汽机械师 / 斯巴达 / 精灵游侠 / 钟表师），没有 `Strongman=5`。力士的 5 条技能、力量眩晕特质、调息姿态、冲刺分段表、锚定、序列帧组件、`Resources/Strongman`、`Animations/Strongman`、`Character_Strongman.asset` 与 `Docs/13` 已删；`AbilityCatalog.TotalCount = 25`。
 - **5 人开局 = 2 场 1v1 + 1 人轮空**：`ArenaDuel.SecondId = -1` 表示轮空，`MatchSpawner.StageDuel/ParkDuel/PlaceDuelLegacy` 都有 `SecondId < 0` 分支（落单站中轴 / 排到边界外）；淘汰制仍用 `BellClone.IdOf`（1000+id）补复制体。
 - 不要再用「六人设 / 6 人 / 3 场 1v1 / 30 条」描述当前工程；Docs 里 11-30 之前的历史叙述保留，但现行口径是 5 人设、25 条。
+
+## 斯巴达口径（12-01 修正）
+- **特质「斯巴达的韧性」= 防御 +8 + 每秒 3% 生命上限**，用 `AbilityDefinition.HealPercentPerSecond`（0.03），**不要再写 0.5/s 这类等价固定值**：复制体生命 −20% 时必须同步缩水。固定值字段 `HealPerSecond` 仍留给别的持续回复。
+- **绝对防御 CD = 3s**（5s 是旧值）；狂战 CD 6s、单刀（射程 1 / 伤害 2 / 间隔 0.5s）+ **移速 ×1.5**、结束 1.5s「重新装备」硬直（移速 0.7、禁普攻与技能）。
+- **姿态类加成只能在一处乘**：狂战移速写在技能定义 `MoveSpeedMultiplier`，`CombatStances.BerserkSpec` 必须保持 ×1（两处都填会变 ×2.25）；举盾则相反——姿态表给移速/受伤倍率，`ApplyStance` 会 `CancelModifiers` 掉定义里的同类修正。
+- `BasicAttackDamageOverride` 靠 `ModifierKind.BasicAttackDamageOverride` 生效（12-01 补的；之前超我卡上的该字段是死数据）。
+
+## 击杀替换（12-01 规则修订）
+- **收集阶段玩家击杀 → 替换面板**（`Assets/Scripts/UI/KillRewardPanel.cs`，挂 `TopCanvas`）：展示被击败者五槽（特质/普攻/本我/自我/超我），时停至选择完毕；点一张替换自己对应槽，或选「放弃替换，回复至100%」；保留「追踪」按钮。普攻展示但不可替换。
+- 入口仍在 `KillRewardGate`：`KillRewardKind.ReplaceOrHeal` + `KillRewardChoice.SwapCard` + `ChooseCard(index)` / `ChooseHeal()`；结算唯一在 `GameFlow.HandleRewardResolved`（`SwapCard` → `TryApplyReplacement`，失败回滚并回满血）。
+- **五槽快照必须在 `BellRuntime.NotifyDeath` 之前抓**：淘汰制下 `StoreEliminatedCards` 会把死者牌移进组件池、`RefreshLoadouts` 会清空 Loadout，晚一步面板就是空的。
+- AI 不弹面板，`PickAutomaticChoice()` 随机选一张或回满；淘汰制 B11 仍「池取 1 张 / 回 20%」，未合并进替换面板（要合并改 `OfferEliminationReward` 即可）。
+- 规则②「集齐不被钟声随机分配」由 B13 早已实现（特质 + 技能钟声都只从 `GetRedistributable` 配对）；击杀夺取/替换不受 B13 限制（原口径）。
+
+## 钟表师（12-01 技能核对）
+- **折返弹必须有真实弹道**：`ResolveBasicAttack` 的远程分支原来只看「施法者有没有 `ElfRangerSpriteAnimation`」，钟表师无序列帧 → 时钟飞刃退化成 5 格瞬发单体。现条件追加 `definition.Returns`（折返弹），与「画成箭还是光点」解耦。
+- **「未回归不能二次攻击」三处同口径**：`AbilityRuntime.LockSlot(BasicAttack, 2×射程/弹速)` 抬冷却（1.25s，HUD 分母自动取 max）+ `AbilityCaster.HasReturningBasicAttackInFlight()` 兜底拒绝 + `FollowOwnerForReturningProjectiles` 让归位点跟着人走。
+- **`StatModifiersOnTargets`（默认 false）决定倍率挂谁**：true = 只挂命中目标（催龄、慢摆），false = 也挂施法者（自我增益、狂战的 Line + 自身狂战混合）。不置 true 的后果是慢摆把施法者也 ×0.6。
+- **目标侧减益的时长取 `max(effectDuration, SlowSeconds)`**：`EffectDuration` 在 `DurationSeconds = 0` 时退回「前摇 + 0.5」，催龄的 2s 三条减益曾经只挂 0.9s。
+- **削防走 `StatusKind.DefenseShred`**（Value = 1 − 倍率），经 `CombatStatus.DefenseMultiplier` → 派生防御 → `防御/500` 重算减伤；不要用负的 `DefenseBuff`。
 
 ## 文档
 - 一般文字说明 → 生成 **docx**。

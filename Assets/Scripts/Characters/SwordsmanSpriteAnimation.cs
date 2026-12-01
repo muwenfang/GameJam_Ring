@@ -369,6 +369,15 @@ namespace Ring.Characters
         }
 
         /// <summary>
+        /// 换形前补发尚未结算的命中，避免切换形象时丢掉这次伤害。
+        /// 没有待结算命中（闪避、取消后的动作）时什么也不做。
+        /// </summary>
+        public void FlushPendingImpact()
+        {
+            FireImpact();
+        }
+
+        /// <summary>
         /// 外部重建 Visual 之后调用（例如角色被提升为玩家时重建外观），
         /// 重新套用当前状态帧、缩放与脚底对齐。
         /// </summary>

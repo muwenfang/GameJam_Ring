@@ -35,7 +35,6 @@ namespace Ring.Flow
         private SwordsmanSpriteAnimation spriteAnimation;
         private SpartanSpriteAnimation spartanAnimation;
         private ElfRangerSpriteAnimation rangerAnimation;
-        private bool wasMoving;
 
         public bool HasDodgeInvulnerability => body != null && body.HasDodgeInvulnerability;
 
@@ -156,12 +155,9 @@ namespace Ring.Flow
 
         private void SetAnimationsMoving(bool moving)
         {
-            if (moving == wasMoving)
-            {
-                return;
-            }
-
-            wasMoving = moving;
+            // 每帧都同步：三套动画组件常驻、按形象切换 enabled，被禁用的那套不会收到
+            // SetMoving，重新启用时（技能结束切回）需要下一帧立刻纠正到真实移动状态。
+            // 组件自身对相同值会早退。
             SwordsmanSpriteAnimation animation = SpriteAnimation;
             if (animation != null)
             {
@@ -172,13 +168,16 @@ namespace Ring.Flow
             RangerAnimation?.SetMoving(moving);
         }
 
+        // 技能临时换形时组件只是切 enabled：缓存只在仍启用时复用。
         private SwordsmanSpriteAnimation SpriteAnimation
         {
             get
             {
-                if (spriteAnimation == null)
+                if (spriteAnimation == null || !spriteAnimation.enabled)
                 {
-                    spriteAnimation = GetComponentInChildren<SwordsmanSpriteAnimation>();
+                    spriteAnimation = instance != null
+                        ? instance.GetVisualComponent<SwordsmanSpriteAnimation>()
+                        : GetComponentInChildren<SwordsmanSpriteAnimation>();
                 }
 
                 return spriteAnimation;
@@ -189,7 +188,13 @@ namespace Ring.Flow
         {
             get
             {
-                if (spartanAnimation == null) spartanAnimation = GetComponentInChildren<SpartanSpriteAnimation>();
+                if (spartanAnimation == null || !spartanAnimation.enabled)
+                {
+                    spartanAnimation = instance != null
+                        ? instance.GetVisualComponent<SpartanSpriteAnimation>()
+                        : GetComponentInChildren<SpartanSpriteAnimation>();
+                }
+
                 return spartanAnimation;
             }
         }
@@ -198,7 +203,13 @@ namespace Ring.Flow
         {
             get
             {
-                if (rangerAnimation == null) rangerAnimation = GetComponentInChildren<ElfRangerSpriteAnimation>();
+                if (rangerAnimation == null || !rangerAnimation.enabled)
+                {
+                    rangerAnimation = instance != null
+                        ? instance.GetVisualComponent<ElfRangerSpriteAnimation>()
+                        : GetComponentInChildren<ElfRangerSpriteAnimation>();
+                }
+
                 return rangerAnimation;
             }
         }

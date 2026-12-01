@@ -1,4 +1,5 @@
 ﻿using System.Collections.Generic;
+using System.Globalization;
 using System.Text;
 using Ring.Abilities;
 using Ring.Bells;
@@ -105,6 +106,13 @@ namespace Ring.UI
         private const string RoundValueName = "RoundValue";
         private const string DetailName = "Detail";
 
+        // 冷却显示：槽格下的两个可选子物体（留空则按这些名字自动找、再没有就运行时补建）。
+        // CooldownMask 盖在槽格上，从下往上收，负责「变灰」；Cooldown 是压在蒙版之上的剩余秒数。
+        private const string CooldownLabelName = "Cooldown";
+        private const string CooldownLabelAliasName = "CD";
+        private const string CooldownMaskName = "CooldownMask";
+        private const string CooldownMaskAliasName = "CooldownOverlay";
+
         [Header("数据来源")]
         [SerializeField]
         [Tooltip("游戏流程；留空时自动取 GameFlow.Instance。")]
@@ -205,6 +213,35 @@ namespace Ring.UI
         [Tooltip("两行式槽格「没人设」时下行显示的占位文案；单行式格子只显示槽位名。")]
         private string emptySlotValue = "—";
 
+        [Header("冷却显示")]
+        [SerializeField]
+        [Tooltip("释放技能后对应槽位变灰并显示剩余冷却，冷却结束自动复原。")]
+        private bool showCooldown = true;
+
+        [SerializeField]
+        [Tooltip("槽格里没有 Cooldown / CooldownMask 子物体时，运行时自动补建；关掉则完全用你手搭的那两个物体。")]
+        private bool buildCooldownIfMissing = true;
+
+        [SerializeField]
+        [Tooltip("冷却蒙版颜色（覆盖在槽格上，约 60% 不透明度的深色即可「变灰」）。")]
+        private Color cooldownMaskColor = new Color(0.05f, 0.07f, 0.10f, 0.64f);
+
+        [SerializeField]
+        [Tooltip("冷却剩余秒数的文字颜色。")]
+        private Color cooldownTextColor = new Color(1f, 0.95f, 0.80f, 1f);
+
+        [SerializeField]
+        [Tooltip("冷却剩余秒数的字号。")]
+        private int cooldownFontSize = 18;
+
+        [SerializeField]
+        [Tooltip("冷却总时长短于这个秒数时不显示数字（普攻这类高频技能只走蒙版，避免数字一直闪）。")]
+        private float cooldownNumberMinSeconds = 1.5f;
+
+        [SerializeField]
+        [Tooltip("普攻槽是否也走这套冷却表现。普攻间隔通常不到 1 秒，会频繁闪一下，默认关。")]
+        private bool cooldownIncludeBasicAttack;
+
         [Header("外观")]
         [SerializeField]
         [Tooltip("运行时按实际像素尺寸生成圆角 / 虚线贴图；关掉则完全用你在 Inspector 里指定的贴图。")]
@@ -259,6 +296,18 @@ namespace Ring.UI
 
             /// <summary>槽位名（两行式的上行）；单行式格子为 null。</summary>
             public readonly List<Text> captions = new List<Text>(AbilitySlots.Count);
+
+            /// <summary>冷却剩余秒数（压在蒙版之上）；手搭没给且禁止补建时为 null。</summary>
+            public readonly List<Text> cooldownLabels = new List<Text>(AbilitySlots.Count);
+
+            /// <summary>冷却蒙版（负责变灰，Filled 纵向自下而上收）。</summary>
+            public readonly List<Image> cooldownMasks = new List<Image>(AbilitySlots.Count);
+
+            /// <summary>每格这一次冷却的总时长，用来算蒙版填充比例。</summary>
+            public readonly float[] cooldownTotals = new float[AbilitySlots.Count];
+
+            /// <summary>每格当前是否处于冷却表现中（只在切换时改 SetActive，避免每帧刷）。</summary>
+            public readonly bool[] coolingDown = new bool[AbilitySlots.Count];
 
             public string signature = string.Empty;
         }
@@ -338,6 +387,11 @@ namespace Ring.UI
             for (int i = 0; i < view.captions.Count; i++)
             {
                 EnsureFont(view.captions[i]);
+            }
+
+            for (int i = 0; i < view.cooldownLabels.Count; i++)
+            {
+                EnsureFont(view.cooldownLabels[i]);
             }
         }
 
@@ -512,6 +566,8 @@ namespace Ring.UI
                 CreateSlotChip(view, i, twoLine);
             }
 
+            EnsureCooldownWidgets(view);
+
             if (!fitSlotText)
             {
                 return;
@@ -535,15 +591,30 @@ namespace Ring.UI
             for (int i = 0; i < view.row.childCount; i++)
             {
                 Transform child = view.row.GetChild(i);
-                Text[] texts = child.GetComponentsInChildren<Text>(true);
-                if (texts.Length == 0)
+
+                // 冷却显示是可选的：手搭了 Cooldown / CooldownMask 就沿用，没有后面再补。
+                // 认槽位时必须把 Cooldown 这个 Text 排除，否则「单行式 + 冷却秒数」会被误判成两行式。
+                Text cooldownLabel = FindChildText(child, CooldownLabelName, CooldownLabelAliasName);
+                Image cooldownMask = FindChildImage(child, CooldownMaskName, CooldownMaskAliasName);
+
+                Text[] allTexts = child.GetComponentsInChildren<Text>(true);
+                var texts = new List<Text>(2);
+                for (int t = 0; t < allTexts.Length; t++)
+                {
+                    if (allTexts[t] != null && allTexts[t] != cooldownLabel)
+                    {
+                        texts.Add(allTexts[t]);
+                    }
+                }
+
+                if (texts.Count == 0)
                 {
                     skipped++;
                     continue;
                 }
 
                 view.frames.Add(child.GetComponent<Image>());
-                if (texts.Length >= 2)
+                if (texts.Count >= 2)
                 {
                     view.captions.Add(texts[0]);
                     view.labels.Add(texts[1]);
@@ -553,6 +624,9 @@ namespace Ring.UI
                     view.captions.Add(null);
                     view.labels.Add(texts[0]);
                 }
+
+                view.cooldownLabels.Add(cooldownLabel);
+                view.cooldownMasks.Add(cooldownMask);
             }
 
             var group = view.row.GetComponent<HorizontalLayoutGroup>();
@@ -628,6 +702,8 @@ namespace Ring.UI
             view.frames.Add(frame);
             view.captions.Add(caption);
             view.labels.Add(label);
+            view.cooldownLabels.Add(null);
+            view.cooldownMasks.Add(null);
             slot.gameObject.SetActive(false);
         }
 
@@ -658,6 +734,165 @@ namespace Ring.UI
             }
 
             return new Vector2(traitSlotWidth, twoLine ? slotChipHeight : traitSlotHeight);
+        }
+
+        // ---------- 冷却显示 ----------
+
+        /// <summary>
+        /// 给每一格准备好「蒙版 + 秒数」。手搭的槽格里已经放了 Cooldown / CooldownMask 就沿用，
+        /// 没放的按 <see cref="buildCooldownIfMissing"/> 决定是否补建。
+        /// </summary>
+        private void EnsureCooldownWidgets(SlotRowView view)
+        {
+            while (view.cooldownLabels.Count < view.frames.Count)
+            {
+                view.cooldownLabels.Add(null);
+            }
+
+            while (view.cooldownMasks.Count < view.frames.Count)
+            {
+                view.cooldownMasks.Add(null);
+            }
+
+            for (int i = 0; i < view.frames.Count; i++)
+            {
+                bool missing = view.cooldownLabels[i] == null || view.cooldownMasks[i] == null;
+                if (missing && buildCooldownIfMissing)
+                {
+                    BuildCooldownWidgets(view, i);
+                }
+
+                ApplyCooldownMaskLook(view.cooldownMasks[i]);
+            }
+        }
+
+        /// <summary>
+        /// 补建一格的冷却表现：
+        /// 1. `CooldownMask`（Image，铺满整格、纵向 Filled）负责把格子压暗；
+        /// 2. `Cooldown`（Text，铺满整格、居中）压在蒙版之上显示剩余秒数。
+        /// 蒙版必须排在秒数前面、秒数必须排在 Caption / Label 后面，否则要么数字被压暗、要么盖不住人设名。
+        /// </summary>
+        private void BuildCooldownWidgets(SlotRowView view, int index)
+        {
+            RectTransform chip = SlotRect(view, index);
+            if (chip == null)
+            {
+                return;
+            }
+
+            Text label = index < view.cooldownLabels.Count ? view.cooldownLabels[index] : null;
+
+            Image mask = index < view.cooldownMasks.Count ? view.cooldownMasks[index] : null;
+            if (mask == null)
+            {
+                RectTransform maskRect = UiBuilder.CreateRect(chip, CooldownMaskName);
+                UiBuilder.Stretch(maskRect);
+
+                // 已经手搭了秒数文本时，蒙版要插在它前面，不能直接 append（append 会盖住数字）。
+                if (label != null)
+                {
+                    maskRect.SetSiblingIndex(label.transform.GetSiblingIndex());
+                }
+
+                mask = maskRect.gameObject.AddComponent<Image>();
+                mask.raycastTarget = false;
+                mask.color = cooldownMaskColor;
+                view.cooldownMasks[index] = mask;
+            }
+
+            if (label == null)
+            {
+                label = UiBuilder.CreateText(
+                    chip, CooldownLabelName, string.Empty, cooldownFontSize, cooldownTextColor,
+                    TextAnchor.MiddleCenter, new Vector2(0.5f, 0.5f), Vector2.zero, Vector2.zero);
+                UiBuilder.Stretch((RectTransform)label.transform);
+                label.raycastTarget = false;
+
+                if (label.GetComponent<Outline>() == null)
+                {
+                    var outline = label.gameObject.AddComponent<Outline>();
+                    outline.effectColor = textOutlineColor;
+                    outline.effectDistance = new Vector2(1.5f, -1.5f);
+                }
+
+                view.cooldownLabels[index] = label;
+            }
+
+            mask.gameObject.SetActive(false);
+            label.gameObject.SetActive(false);
+        }
+
+        /// <summary>蒙版统一改成「纵向填充、从下往上收」；自动生成贴图时给一张和格子同尺寸的圆角图。</summary>
+        private void ApplyCooldownMaskLook(Image mask)
+        {
+            if (mask == null)
+            {
+                return;
+            }
+
+            mask.type = Image.Type.Filled;
+            mask.fillMethod = Image.FillMethod.Vertical;
+            mask.fillOrigin = (int)Image.OriginVertical.Bottom;
+            mask.fillClockwise = true;
+            mask.raycastTarget = false;
+
+            if (!autoGenerateSprites)
+            {
+                return;
+            }
+
+            Vector2 size = mask.rectTransform.rect.size;
+            int w = Mathf.RoundToInt(size.x);
+            int h = Mathf.RoundToInt(size.y);
+            if (w <= 4 || h <= 4)
+            {
+                return;
+            }
+
+            if (mask.sprite == null || HudSprites.IsGenerated(mask.sprite))
+            {
+                mask.sprite = HudSprites.RoundedFill(w, h, Mathf.RoundToInt(Mathf.Min(cornerRadius, h * 0.4f)));
+            }
+        }
+
+        /// <summary>某一格的根 RectTransform（优先用底色 Image，没有就用文字所在的那一层）。</summary>
+        private static RectTransform SlotRect(SlotRowView view, int index)
+        {
+            if (index < 0 || index >= view.frames.Count)
+            {
+                return null;
+            }
+
+            Image frame = view.frames[index];
+            if (frame != null)
+            {
+                return frame.rectTransform;
+            }
+
+            Text label = index < view.labels.Count ? view.labels[index] : null;
+            return label != null ? label.transform.parent as RectTransform : null;
+        }
+
+        private static Text FindChildText(Transform root, string name, string alias)
+        {
+            Transform found = FindTransform(root, name);
+            if (found == null && !string.IsNullOrEmpty(alias))
+            {
+                found = FindTransform(root, alias);
+            }
+
+            return found != null ? found.GetComponent<Text>() : null;
+        }
+
+        private static Image FindChildImage(Transform root, string name, string alias)
+        {
+            Transform found = FindTransform(root, name);
+            if (found == null && !string.IsNullOrEmpty(alias))
+            {
+                found = FindTransform(root, alias);
+            }
+
+            return found != null ? found.GetComponent<Image>() : null;
         }
 
         /// <summary>文字超宽时自动缩字号；以 Text 当前字号为上限，不会把用户放大过的字又压回去。</summary>
@@ -971,6 +1206,9 @@ namespace Ring.UI
                 opponentBarFill.fillAmount = opponentFillShown;
             }
 
+            RefreshCooldowns(playerRow, player);
+            RefreshCooldowns(opponentRow, opponent);
+
             if (bellValue == null)
             {
                 return;
@@ -996,6 +1234,109 @@ namespace Ring.UI
 
             bellValue.text = text;
             bellValue.color = color;
+        }
+
+        /// <summary>
+        /// 五个槽的冷却表现：技能一放出去，对应格子被蒙版压暗并显示剩余秒数，冷却结束自动复原。
+        /// 每帧都算（只做几次查表 + 一次 fillAmount 赋值），所以能连续看到秒数在跳。
+        /// </summary>
+        private void RefreshCooldowns(SlotRowView view, CharacterInstance character)
+        {
+            if (view.frames.Count == 0)
+            {
+                return;
+            }
+
+            AbilityRuntime abilities = character != null ? character.Abilities : null;
+            AbilityLoadout loadout = character != null ? character.Loadout : null;
+            int count = Mathf.Min(view.frames.Count, AbilitySlots.Count);
+
+            for (int i = 0; i < count; i++)
+            {
+                Text label = i < view.cooldownLabels.Count ? view.cooldownLabels[i] : null;
+                Image mask = i < view.cooldownMasks.Count ? view.cooldownMasks[i] : null;
+                if (label == null && mask == null)
+                {
+                    continue;
+                }
+
+                AbilitySlot slot = AbilitySlots.All[i];
+                float remaining = 0f;
+                float total = 0f;
+
+                bool trackable = abilities != null && loadout != null && loadout.Has(slot);
+                if (trackable && slot.IsBasicAttack() && !cooldownIncludeBasicAttack)
+                {
+                    trackable = false;
+                }
+
+                if (trackable)
+                {
+                    remaining = abilities.GetCooldownRemaining(slot);
+                    if (remaining <= 0f)
+                    {
+                        view.cooldownTotals[i] = 0f;
+                    }
+                    else if (view.cooldownTotals[i] <= 0f || remaining > view.cooldownTotals[i])
+                    {
+                        // 刚进冷却：记下这一次的总时长，蒙版比例才有分母；
+                        // 「逆时」这类由特质触发的冷却也会走到这里，不需要额外特殊处理。
+                        float defined = abilities.GetCooldownSeconds(slot);
+                        view.cooldownTotals[i] = Mathf.Max(remaining, defined);
+                    }
+
+                    total = view.cooldownTotals[i];
+                }
+                else
+                {
+                    // 槽被抢空 / 这一槽不跟踪时把分母清掉，免得下次换了一张短冷却的卡还沿用旧比例。
+                    view.cooldownTotals[i] = 0f;
+                }
+
+                bool cooling = remaining > 0f && showCooldown;
+                if (cooling != view.coolingDown[i])
+                {
+                    view.coolingDown[i] = cooling;
+                    if (mask != null)
+                    {
+                        mask.gameObject.SetActive(cooling);
+                    }
+
+                    if (label != null)
+                    {
+                        label.gameObject.SetActive(cooling && total >= cooldownNumberMinSeconds);
+                    }
+                }
+
+                if (!cooling)
+                {
+                    continue;
+                }
+
+                if (mask != null)
+                {
+                    mask.color = cooldownMaskColor;
+                    mask.fillAmount = total <= 0f ? 1f : Mathf.Clamp01(remaining / total);
+                }
+
+                if (label != null && label.gameObject.activeSelf)
+                {
+                    label.color = cooldownTextColor;
+                    label.text = FormatCooldown(remaining, total);
+                }
+            }
+        }
+
+        /// <summary>剩余秒数：3 秒以上取整（12），3 秒以内保留一位小数（1.4），读起来更跟手。</summary>
+        private static string FormatCooldown(float remaining, float total)
+        {
+            if (total >= 3f)
+            {
+                return Mathf.CeilToInt(Mathf.Max(0f, remaining)).ToString();
+            }
+
+            float tenths = Mathf.CeilToInt(Mathf.Max(0f, remaining) * 10f) / 10f;
+            return tenths.ToString("0.0", CultureInfo.InvariantCulture);
         }
 
         private void RefreshRound()
@@ -1361,6 +1702,9 @@ namespace Ring.UI
         {
             for (int i = 0; i < view.frames.Count; i++)
             {
+                // 冷却蒙版铺满整格，自己的 rect 就是格子尺寸；先处理它，格子没 Image 时也能对齐。
+                ApplyCooldownMaskLook(i < view.cooldownMasks.Count ? view.cooldownMasks[i] : null);
+
                 Image frame = view.frames[i];
                 if (frame == null)
                 {

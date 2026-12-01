@@ -211,7 +211,10 @@ namespace Ring.Abilities
             DamageReduction,
             AttackIntervalOverride,
             AttackRangeOverride,
-            HealthRegen
+            HealthRegen,
+
+            /// <summary>平A 单发伤害覆盖（狂战单刀 2 点）。必须排在最后：快照还原用「&gt;= 本项」做上界。</summary>
+            BasicAttackDamageOverride
         }
 
         private readonly AbilityLoadout loadout;
@@ -397,6 +400,25 @@ namespace Ring.Abilities
             return slot == AbilitySlot.BasicAttack ? Math.Max(0.05f, ComputeDerived().AttackIntervalSeconds) : 0f;
         }
 
+        /// <summary>
+        /// 把某槽的剩余冷却抬到至少 <paramref name="seconds"/>（只升不降）。
+        /// 目前唯一的调用方是时钟飞刃：折返弹没回到手上时不能发第二次攻击，
+        /// 用「剩余冷却 = 往返飞行时间」表达，HUD 冷却环与 AI 判断才能读到同一个口径。
+        /// </summary>
+        public void LockSlot(AbilitySlot slot, float seconds)
+        {
+            int index = (int)slot;
+            if (seconds <= 0f || index < 0 || index >= cooldowns.Length)
+            {
+                return;
+            }
+
+            if (cooldowns[index] < seconds)
+            {
+                cooldowns[index] = seconds;
+            }
+        }
+
         public bool IsReady(AbilitySlot slot)
         {
             return loadout.Has(slot) && GetCooldownRemaining(slot) <= 0f;
@@ -440,12 +462,23 @@ namespace Ring.Abilities
             float moveSpeedMultiplier = definition.MoveSpeedMultiplier;
 
             // 拆卡混装时「过载损耗」的移速×生命比例由派生计算统一处理，这里不重复乘。
-            RegisterModifier(ModifierKind.MoveSpeed, moveSpeedMultiplier, duration, slot);
-            RegisterModifier(ModifierKind.AttackSpeed, definition.AttackSpeedMultiplier, duration, slot);
-            RegisterModifier(ModifierKind.Defense, definition.DefenseMultiplier, duration, slot);
+            //
+            // StatModifiersOnTargets = true 的条目（催龄 / 慢摆）是「削弱命中目标」，
+            // 目标侧的减益由 AbilityCaster 施加到受害者身上；若在这里照常注册，
+            // 施法者会把自己也按 0.6 / 0.8 减速（慢摆曾经就是「自己也变慢」）。
+            if (!definition.StatModifiersOnTargets)
+            {
+                RegisterModifier(ModifierKind.MoveSpeed, moveSpeedMultiplier, duration, slot);
+                RegisterModifier(ModifierKind.AttackSpeed, definition.AttackSpeedMultiplier, duration, slot);
+                RegisterModifier(ModifierKind.Defense, definition.DefenseMultiplier, duration, slot);
+            }
+
             RegisterModifier(ModifierKind.DamageTaken, definition.DamageTakenMultiplier, duration, slot);
             RegisterModifier(ModifierKind.DamageReduction, definition.DamageReductionBonus, duration, slot);
             RegisterModifier(ModifierKind.AttackIntervalOverride, definition.AttackIntervalOverride, duration, slot);
+            // 狂战「单刀」：把平A 单发伤害压到 2 点。走修正器而不是改普攻卡，
+            // 因为普攻卡是玩家常驻装备，姿态结束后必须原样恢复。
+            RegisterModifier(ModifierKind.BasicAttackDamageOverride, definition.BasicAttackDamageOverride, duration, slot);
             RegisterModifier(ModifierKind.AttackRangeOverride, definition.RangeCells, 0f, slot);
             RegisterModifier(ModifierKind.HealthRegen, definition.HealPerSecond, duration, slot);
 
@@ -536,7 +569,7 @@ namespace Ring.Abilities
                     continue;
                 }
 
-                if (state.Kind < 0 || state.Kind > (int)ModifierKind.HealthRegen)
+                if (state.Kind < 0 || state.Kind > (int)ModifierKind.BasicAttackDamageOverride)
                 {
                     continue;
                 }
@@ -881,6 +914,7 @@ namespace Ring.Abilities
             float regen = 0f;
             float intervalOverride = 0f;
             float rangeOverride = 0f;
+            float damageOverride = 0f;
             bool speedScalesWithHealth = false;
 
             AbilityDefinition basicAttack = loadout.GetDefinition(AbilitySlot.BasicAttack);
@@ -931,7 +965,10 @@ namespace Ring.Abilities
 
                     case PersonaId.Spartan:
                         defenseFlat += definition.DefenseFlatBonus;
-                        regen += definition.HealPerSecond;
+                        // 「每秒恢复 3% 生命」按生命上限的百分比结算，复制体（生命 −20%）同步缩水；
+                        // 固定值 HealPerSecond 仍保留，供别的特质/技能使用。
+                        regen += definition.HealPerSecond
+                                 + maxHealth * Math.Max(0f, definition.HealPercentPerSecond);
                         break;
 
                     case PersonaId.Ranger:
@@ -981,6 +1018,13 @@ namespace Ring.Abilities
                     case ModifierKind.HealthRegen:
                         regen += modifier.Value;
                         break;
+
+                    case ModifierKind.BasicAttackDamageOverride:
+                        // 多条同时存在时取最小值：谁把伤害压得更低谁生效（目前只有狂战单刀一条）。
+                        damageOverride = damageOverride <= 0f
+                            ? modifier.Value
+                            : Math.Min(damageOverride, modifier.Value);
+                        break;
                 }
             }
 
@@ -1008,6 +1052,13 @@ namespace Ring.Abilities
             derived.ActionSpeedMultiplier = attackSpeedMultiplier;
             derived.HealthRegenPerSecond = regen;
             derived.AttackRangeCells = Math.Max(derived.AttackRangeCells, rangeOverride);
+
+            // 平A 伤害覆盖：姿态/技能定义给出「单发伤害」时覆盖普攻卡的伤害。
+            // 散弹类（PelletCount > 1）在战斗层改用 PelletDamage × PelletCount，不受这里影响。
+            if (damageOverride > 0f)
+            {
+                derived.BasicAttackDamage = damageOverride;
+            }
 
             if (intervalOverride > 0f)
             {

@@ -179,7 +179,7 @@ namespace Ring.Characters
                 Persona = PersonaId.Spartan,
                 DisplayName = "斯巴达战士",
                 Positioning = "狂战士 / 举盾坦",
-                TraitName = "斯巴达韧性",
+                TraitName = "斯巴达的韧性",
                 MaxHealth = 116f,
                 Defense = 120f,
                 DamageReduction = 0.24f,
@@ -196,7 +196,7 @@ namespace Ring.Characters
                 BasicAttackProjectileCount = 1,
                 BasicAttackSpreadDegrees = 0f,
                 BasicAttackReturns = false,
-                Notes = "特质的「半举盾」额外 +8 防御与每秒 0.5 回血属于特质逻辑，不在基础数值里。",
+                Notes = "特质的「半举盾」额外 +8 防御与每秒 3% 生命回复属于特质逻辑，不在基础数值里。",
             },
             new CharacterReferenceRow
             {
@@ -245,7 +245,8 @@ namespace Ring.Characters
                 BasicAttackProjectileCount = 1,
                 BasicAttackSpreadDegrees = 0f,
                 BasicAttackReturns = true,
-                Notes = "飞刃折返前不能再次攻击；「逆时」致死回滚冷却 30 秒属于特质逻辑。",
+                Notes = "飞刃 5 格折返，往返 1.25s，未回归前不能再次攻击；「逆时」致死回滚冷却 30 秒属于特质逻辑。"
+                    + "催龄/慢摆的 −20% / ×0.6 只作用于命中目标（StatModifiersOnTargets），施法者不受影响。",
             },
         };
 

@@ -4,6 +4,7 @@ using Ring.Abilities;
 using Ring.Bells;
 using Ring.Combat;
 using Ring.Maps;
+using Ring.UI;
 using UnityEngine;
 
 namespace Ring.Flow
@@ -509,6 +510,12 @@ namespace Ring.Flow
             // 收集人设 = 尚无人集齐完整人设 = 普通阶段（B8 复活重分配）。
             bool normalPhase = state == MatchState.Collect;
 
+            // 修订规则：奖励面板要展示「被击败者的五个能力槽」，必须在 NotifyDeath 收牌 / 清空
+            // Loadout 之前抓快照；淘汰制沿用 B11，不需要快照。
+            List<KillRewardCard> rewardCards = normalPhase && killerId >= 0
+                ? BuildKillRewardCards(character)
+                : null;
+
             // B3：出现死亡一定触发钟声，且必定为位置钟声；两个都不例外。
             // NotifyDeath 内部会敲位置钟声并重置 30 秒计时（B4 的「未触发死亡钟声」前提）。
             pendingDeathVictim = normalPhase ? character : null;
@@ -538,17 +545,18 @@ namespace Ring.Flow
             }
 
             // 普通阶段：B8 复活 / 重新分配区域 / 重新匹配都在 HandleBellRung 里完成，
-            // 回来时被击杀者已经是满血在场状态，正好可以结算 B6 的「夺取 / 追踪」。
-            OfferKillReward(killerId, character);
+            // 回来时被击杀者已经是满血在场状态，正好可以结算击杀奖励。
+            OfferKillReward(killerId, character, rewardCards);
         }
 
-        // ---------- B6 / B11 奖励二选一 ----------
+        // ---------- B6 / B11 / 击杀替换奖励 ----------
 
         /// <summary>
-        /// B6：击杀后二选一——夺取被击杀者 1 张特质/技能，或追踪他（本次/下次必为位置钟声）。
-        /// 只在普通阶段发；淘汰制下对方的牌已经进组件池，改走 <see cref="OfferEliminationReward"/>。
+        /// 修订规则：击杀后展示被击败者的五个能力槽，选一张替换自己的对应槽位；
+        /// 不替换则恢复至满生命。面板打开期间时停（由 <see cref="KillRewardPanel"/> 负责）。
+        /// 只有玩家会开面板；人机由 <see cref="KillRewardGate"/> 随机选一张。
         /// </summary>
-        private void OfferKillReward(int killerId, CharacterInstance victim)
+        private void OfferKillReward(int killerId, CharacterInstance victim, List<KillRewardCard> rewardCards)
         {
             if (!enableKillRewards || killRewardGate == null || bellSystem == null || bellSystem.Runtime == null)
             {
@@ -566,34 +574,74 @@ namespace Ring.Flow
                 return;
             }
 
-            IBellParticipant killer = bellSystem.GetParticipant(killerId);            if (killer == null || !killer.IsInPlay)
+            IBellParticipant killer = bellSystem.GetParticipant(killerId);
+            if (killer == null || !killer.IsInPlay)
             {
                 return;
             }
 
-            string card = PreviewStealCard(bellSystem.GetParticipant(victim.Id));
-            bool canSteal = !string.IsNullOrEmpty(card);
-            bool forPlayer = killerId == PlayerId;
+            bool hasSelectable = false;
+            if (rewardCards != null)
+            {
+                for (int i = 0; i < rewardCards.Count; i++)
+                {
+                    if (rewardCards[i].Selectable)
+                    {
+                        hasSelectable = true;
+                        break;
+                    }
+                }
+            }
 
-            var offer = new KillRewardOffer(KillRewardKind.StealOrTrack, killerId, killer.DisplayName,
+            if (!hasSelectable)
+            {
+                HealKillerToFull(killerId);
+                return;
+            }
+
+            bool forPlayer = killerId == PlayerId;
+            var offer = new KillRewardOffer(KillRewardKind.ReplaceOrHeal, killerId, killer.DisplayName,
                 victim.Id, victim.DisplayName)
             {
-                Title = "击败 " + victim.DisplayName + " · 奖励二选一",
-                Description = "夺取：永久拿走对手一张特质/技能；追踪：立刻与他再做一次位置钟声。",
-                ChoiceA = canSteal ? KillRewardChoice.StealCard : KillRewardChoice.None,
-                LabelA = canSteal ? "夺取：" + card : "夺取（对手已无牌）",
+                Title = "击败 " + victim.DisplayName + " · 选择替换",
+                Description = "时停中：点选被击败者的一张特质/技能，替换自己对应槽位；不替换则恢复至满生命。",
+                ChoiceA = KillRewardChoice.SwapCard,
+                LabelA = "确认替换",
                 ChoiceB = KillRewardChoice.TrackTarget,
                 LabelB = "追踪：" + victim.DisplayName,
-                DefaultChoice = canSteal ? KillRewardChoice.StealCard : KillRewardChoice.TrackTarget
+                DefaultChoice = KillRewardChoice.HealInstead
             };
+
+            for (int i = 0; i < rewardCards.Count; i++)
+            {
+                offer.AddCard(rewardCards[i]);
+            }
 
             if (logFlow)
             {
-                Debug.Log("[流程] B6 " + killer.DisplayName + " 击杀 " + victim.DisplayName
-                    + (canSteal ? "，可夺取 " + card + " 或追踪。" : "，对方已无牌，只能追踪。"), this);
+                Debug.Log("[流程] 击杀替换 " + killer.DisplayName + " 击败 " + victim.DisplayName
+                    + "，可从 5 个能力槽中选一张替换，或回满生命。", this);
             }
 
             killRewardGate.TryOffer(offer, forPlayer);
+        }
+
+        /// <summary>在收牌 / 清空 Loadout 之前，把被击败者的五个能力槽拷成面板行。</summary>
+        private static List<KillRewardCard> BuildKillRewardCards(CharacterInstance victim)
+        {
+            var rows = new List<KillRewardCard>(AbilitySlots.Count);
+            for (int i = 0; i < AbilitySlots.Count; i++)
+            {
+                AbilitySlot slot = AbilitySlots.All[i];
+                AbilityCard card = default;
+                bool hasCard = victim != null
+                    && victim.Loadout != null
+                    && victim.Loadout.TryGet(slot, out card)
+                    && card.IsValid;
+                rows.Add(new KillRewardCard(slot, hasCard ? card : default, hasCard));
+            }
+
+            return rows;
         }
 
         /// <summary>B11：淘汰对手后，胜者从组件池取 1 张牌；池空或放弃则恢复 20% 生命。</summary>
@@ -724,12 +772,170 @@ namespace Ring.Flow
 
                     break;
 
+                case KillRewardChoice.SwapCard:
+                    if (TryApplyReplacement(offer))
+                    {
+                        if (spawner != null)
+                        {
+                            spawner.RefreshLoadouts();
+                        }
+
+                        // 替换可能让胜者当场集齐完整人设 → 立刻转入淘汰制（B9）。
+                        bellSystem.Runtime.UpdatePhaseFromCompleteSets();
+
+                        if (logFlow)
+                        {
+                            Debug.Log("[流程] 替换 " + offer.KillerName + " 拿走了 " + offer.VictimName
+                                + " 的一张牌（" + offer.Cards[offer.SelectedCardIndex].Describe() + "）。", this);
+                        }
+                    }
+                    else
+                    {
+                        if (logFlow)
+                        {
+                            Debug.Log("[流程] 替换失败：目标槽位已不可用，改为恢复满生命。", this);
+                        }
+
+                        HealKillerToFull(offer.KillerId);
+                    }
+
+                    break;
+
                 case KillRewardChoice.HealInstead:
-                    HealKiller(offer.KillerId);
+                    if (offer.Kind == KillRewardKind.ReplaceOrHeal)
+                    {
+                        HealKillerToFull(offer.KillerId);
+                    }
+                    else
+                    {
+                        HealKiller(offer.KillerId);
+                    }
+
                     break;
             }
 
             EvaluateOutcome();
+        }
+
+        /// <summary>
+        /// 修订规则的替换落地：从被击败者身上移除选中的牌，放到胜者的同一槽位；
+        /// 技能会顶掉胜者该档位的旧技能（真正的“替换”），特质受 5 张上限限制。
+        /// 任何一步失败都回滚并返回 false（调用方改走回满生命兜底）。
+        /// </summary>
+        private bool TryApplyReplacement(KillRewardOffer offer)
+        {
+            if (offer == null || bellSystem == null)
+            {
+                return false;
+            }
+
+            int index = offer.SelectedCardIndex;
+            if (index < 0 || index >= offer.Cards.Count)
+            {
+                return false;
+            }
+
+            KillRewardCard row = offer.Cards[index];
+            if (!row.Selectable)
+            {
+                return false;
+            }
+
+            IBellParticipant killer = bellSystem.GetParticipant(offer.KillerId);
+            IBellParticipant victim = bellSystem.GetParticipant(offer.VictimId);
+            if (killer == null || victim == null || killer == victim || !killer.IsInPlay)
+            {
+                return false;
+            }
+
+            AbilityCard card = row.Card;
+            if (card.Slot == AbilitySlot.Trait)
+            {
+                if (killer.Traits.Count >= AbilityLoadout.MaxTraits)
+                {
+                    return false;
+                }
+
+                var trait = new TraitCard(card.Persona);
+                if (!victim.RemoveTrait(trait))
+                {
+                    return false;
+                }
+
+                if (killer.AddTrait(trait))
+                {
+                    return true;
+                }
+
+                victim.AddTrait(trait);
+                return false;
+            }
+
+            if (!card.Slot.IsSkill())
+            {
+                return false;
+            }
+
+            SkillTier tier = card.Slot.ToSkillTier();
+            var skill = new SkillCard(card.Persona, tier);
+
+            SkillCard displaced = default;
+            bool hasDisplaced = false;
+            for (int i = 0; i < killer.Skills.Count; i++)
+            {
+                if (killer.Skills[i].Tier == tier)
+                {
+                    displaced = killer.Skills[i];
+                    hasDisplaced = true;
+                    break;
+                }
+            }
+
+            if (!victim.RemoveSkill(skill))
+            {
+                return false;
+            }
+
+            if (hasDisplaced && !killer.RemoveSkill(displaced))
+            {
+                victim.AddSkill(skill);
+                return false;
+            }
+
+            if (killer.AddSkill(skill))
+            {
+                return true;
+            }
+
+            // 回滚：先把旧技能还给胜者，再把牌还给被击败者。
+            if (hasDisplaced)
+            {
+                killer.AddSkill(displaced);
+            }
+
+            victim.AddSkill(skill);
+            return false;
+        }
+
+        /// <summary>修订规则的回血分支：直接恢复至满生命（不是 B11 的 20%）。</summary>
+        private void HealKillerToFull(int killerId)
+        {
+            if (spawner == null)
+            {
+                return;
+            }
+
+            CharacterInstance killer = spawner.FindCharacter(killerId);
+            if (killer == null || killer.IsDead)
+            {
+                return;
+            }
+
+            killer.Heal(killer.MaxHealth);
+            if (logFlow)
+            {
+                Debug.Log("[流程] " + killer.DisplayName + " 放弃替换，恢复至满生命。", this);
+            }
         }
 
         /// <summary>B11 的回血分支：按 BellRules.EliminationHealPercent（默认 20%）恢复生命。</summary>
@@ -874,6 +1080,10 @@ namespace Ring.Flow
             {
                 killRewardGate.Resolved -= HandleRewardResolved;
                 killRewardGate.Resolved += HandleRewardResolved;
+                killRewardGate.OfferOpened -= HandleRewardOfferOpened;
+                killRewardGate.OfferOpened += HandleRewardOfferOpened;
+                killRewardGate.OfferClosed -= HandleRewardOfferClosed;
+                killRewardGate.OfferClosed += HandleRewardOfferClosed;
             }
 
             if (spawner != null)
@@ -888,12 +1098,29 @@ namespace Ring.Flow
             if (killRewardGate != null)
             {
                 killRewardGate.Resolved -= HandleRewardResolved;
+                killRewardGate.OfferOpened -= HandleRewardOfferOpened;
+                killRewardGate.OfferClosed -= HandleRewardOfferClosed;
             }
 
             if (spawner != null)
             {
                 spawner.CloneDefeated -= HandleCloneDefeated;
             }
+        }
+
+        /// <summary>替换奖励排队 → 打开运行时面板（时停 + 屏蔽战斗输入）。</summary>
+        private void HandleRewardOfferOpened(KillRewardOffer offer)
+        {
+            if (offer != null && offer.Kind == KillRewardKind.ReplaceOrHeal)
+            {
+                KillRewardPanel.Open(killRewardGate, offer);
+            }
+        }
+
+        /// <summary>选择完毕 / 超时 / 重开取消 → 关闭面板并恢复时间。</summary>
+        private void HandleRewardOfferClosed(KillRewardOffer offer)
+        {
+            KillRewardPanel.Close(offer);
         }
 
         private void HandleBellPhaseChanged(BellPhase phase)

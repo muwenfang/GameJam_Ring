@@ -1,10 +1,11 @@
 using System;
 using System.Collections.Generic;
+using Ring.Abilities;
 using UnityEngine;
 
 namespace Ring.Flow
 {
-    /// <summary>奖励类别：击杀二选一（B6） / 淘汰取牌或回血（B11）。</summary>
+    /// <summary>奖励类别：击杀二选一（B6） / 淘汰取牌或回血（B11） / 击杀后替换或回满（修订规则）。</summary>
     public enum KillRewardKind
     {
         None = 0,
@@ -13,7 +14,13 @@ namespace Ring.Flow
         StealOrTrack = 1,
 
         /// <summary>B11：淘汰对手后二选一——从组件池取 1 张牌，或放弃并恢复 20% 生命。</summary>
-        PoolOrHeal = 2
+        PoolOrHeal = 2,
+
+        /// <summary>
+        /// 修订规则：击败对手后展示他的五个能力槽，选一张替换自己的对应槽位；
+        /// 不替换则恢复至满生命。面板打开期间时停。
+        /// </summary>
+        ReplaceOrHeal = 3
     }
 
     /// <summary>玩家在奖励面板上按下的那一项。</summary>
@@ -23,7 +30,45 @@ namespace Ring.Flow
         StealCard = 1,
         TrackTarget = 2,
         TakeFromPool = 3,
-        HealInstead = 4
+        HealInstead = 4,
+
+        /// <summary>替换：把 <see cref="KillRewardOffer.SelectedCardIndex"/> 指向的那张牌换到自己身上。</summary>
+        SwapCard = 5
+    }
+
+    /// <summary>奖励面板上的一行：被击败者的一个能力槽。</summary>
+    public readonly struct KillRewardCard
+    {
+        public KillRewardCard(AbilitySlot slot, AbilityCard card, bool hasCard)
+        {
+            Slot = slot;
+            Card = card;
+            HasCard = hasCard;
+        }
+
+        public AbilitySlot Slot { get; }
+
+        public AbilityCard Card { get; }
+
+        /// <summary>该槽位在被击败者身上是否真的有牌。</summary>
+        public bool HasCard { get; }
+
+        /// <summary>只有非普攻、且确实有牌的槽位可以被选来替换。</summary>
+        public bool Selectable
+        {
+            get { return HasCard && Slot != AbilitySlot.BasicAttack && Card.IsValid; }
+        }
+
+        public string Describe()
+        {
+            if (!HasCard)
+            {
+                return Slot.ToDisplayName() + "：空";
+            }
+
+            return Slot.ToDisplayName() + "：" + Card.ToDisplayName()
+                + (Slot == AbilitySlot.BasicAttack ? "（普攻，不可替换）" : string.Empty);
+        }
     }
 
     /// <summary>
@@ -81,6 +126,91 @@ namespace Ring.Flow
         /// <summary>面板上的倒计时（秒），由 <see cref="KillRewardGate"/> 每帧刷新。</summary>
         public float RemainingSeconds { get; internal set; }
 
+        /// <summary>替换流程展示的五个槽位（<see cref="KillRewardKind.ReplaceOrHeal"/> 专用）。</summary>
+        public IReadOnlyList<KillRewardCard> Cards
+        {
+            get { return cards; }
+        }
+
+        /// <summary>玩家点选的行；-1 表示还没选。</summary>
+        public int SelectedCardIndex { get; internal set; } = -1;
+
+        /// <summary>是否提供“放弃替换，恢复至满生命”这个兜底选项。</summary>
+        public bool AllowsHeal
+        {
+            get { return Kind == KillRewardKind.ReplaceOrHeal; }
+        }
+
+        public bool HasSelectableCard
+        {
+            get
+            {
+                for (int i = 0; i < cards.Count; i++)
+                {
+                    if (cards[i].Selectable)
+                    {
+                        return true;
+                    }
+                }
+
+                return false;
+            }
+        }
+
+        public void AddCard(KillRewardCard card)
+        {
+            cards.Add(card);
+        }
+
+        /// <summary>选中第 index 行；该行不可替换时返回 false。</summary>
+        public bool SelectCard(int index)
+        {
+            if (index < 0 || index >= cards.Count || !cards[index].Selectable)
+            {
+                return false;
+            }
+
+            SelectedCardIndex = index;
+            return true;
+        }
+
+        /// <summary>AI / 无人操作时随机挑一张可替换的牌。</summary>
+        public bool SelectRandomCard()
+        {
+            int count = 0;
+            for (int i = 0; i < cards.Count; i++)
+            {
+                if (cards[i].Selectable)
+                {
+                    count++;
+                }
+            }
+
+            if (count == 0)
+            {
+                return false;
+            }
+
+            int pick = UnityEngine.Random.Range(0, count);
+            for (int i = 0; i < cards.Count; i++)
+            {
+                if (!cards[i].Selectable)
+                {
+                    continue;
+                }
+
+                if (pick == 0)
+                {
+                    SelectedCardIndex = i;
+                    return true;
+                }
+
+                pick--;
+            }
+
+            return false;
+        }
+
         /// <summary>该选项当前是否可选。</summary>
         public bool Allows(KillRewardChoice choice)
         {
@@ -89,7 +219,31 @@ namespace Ring.Flow
                 return false;
             }
 
+            if (choice == KillRewardChoice.SwapCard)
+            {
+                return HasSelectableCard;
+            }
+
+            if (choice == KillRewardChoice.HealInstead)
+            {
+                return AllowsHeal || ChoiceB == KillRewardChoice.HealInstead;
+            }
+
             return choice == ChoiceA || choice == ChoiceB;
+        }
+
+        /// <summary>
+        /// 人机 / 自动流程的选择：替换流程随机挑一张，其余沿用 <see cref="ResolveDefault"/>。
+        /// 玩家面板不会走这里，避免提前消耗掉玩家的选择。
+        /// </summary>
+        public KillRewardChoice PickAutomaticChoice()
+        {
+            if (Kind == KillRewardKind.ReplaceOrHeal && SelectRandomCard())
+            {
+                return KillRewardChoice.SwapCard;
+            }
+
+            return ResolveDefault();
         }
 
         /// <summary>实际生效的默认项：<see cref="DefaultChoice"/> 不可用时退到 A 再退到 B。</summary>
@@ -100,7 +254,7 @@ namespace Ring.Flow
                 return DefaultChoice;
             }
 
-            if (ChoiceA != KillRewardChoice.None)
+            if (ChoiceA != KillRewardChoice.None && Allows(ChoiceA))
             {
                 return ChoiceA;
             }
@@ -111,12 +265,25 @@ namespace Ring.Flow
         /// <summary>把这次奖励写进 Console / 日志用的短句。</summary>
         public string Describe(KillRewardChoice choice)
         {
+            string kindText;
+            switch (Kind)
+            {
+                case KillRewardKind.StealOrTrack:
+                    kindText = " 的击杀奖励";
+                    break;
+                case KillRewardKind.PoolOrHeal:
+                    kindText = " 的淘汰奖励";
+                    break;
+                default:
+                    kindText = " 的击杀替换";
+                    break;
+            }
+
             return KillerName + "（" + KillerId + "）对 " + VictimName + "（" + VictimId + "）"
-                + (Kind == KillRewardKind.StealOrTrack ? " 的击杀奖励" : " 的淘汰奖励")
-                + "：" + DescribeChoice(choice);
+                + kindText + "：" + DescribeChoice(choice);
         }
 
-        public static string DescribeChoice(KillRewardChoice choice)
+        public string DescribeChoice(KillRewardChoice choice)
         {
             switch (choice)
             {
@@ -126,12 +293,16 @@ namespace Ring.Flow
                     return "追踪对手";
                 case KillRewardChoice.TakeFromPool:
                     return "从组件池取牌";
+                case KillRewardChoice.SwapCard:
+                    return "替换一张牌";
                 case KillRewardChoice.HealInstead:
-                    return "放弃取牌并回血";
+                    return AllowsHeal ? "放弃替换，恢复至满生命" : "放弃取牌并回血";
                 default:
                     return "未选择";
             }
         }
+
+        private readonly List<KillRewardCard> cards = new List<KillRewardCard>(AbilitySlots.Count);
     }
 
     /// <summary>
@@ -246,19 +417,20 @@ namespace Ring.Flow
                 return false;
             }
 
-            if (!forPlayer || !offerToPlayer || offer.ResolveDefault() == KillRewardChoice.None)
+            // 玩家可选、且确实有可选项 → 排队开面板；其余情况立刻按自动策略结算。
+            if (forPlayer && offerToPlayer && offer.ResolveDefault() != KillRewardChoice.None)
             {
-                Resolve(offer, offer.ResolveDefault());
-                return false;
+                pending.Enqueue(offer);
+                if (current == null)
+                {
+                    OpenNext();
+                }
+
+                return true;
             }
 
-            pending.Enqueue(offer);
-            if (current == null)
-            {
-                OpenNext();
-            }
-
-            return true;
+            Resolve(offer, offer.PickAutomaticChoice());
+            return false;
         }
 
         /// <summary>按钮 A（夺取 / 取牌）。</summary>
@@ -271,6 +443,23 @@ namespace Ring.Flow
         public void ChooseB()
         {
             Choose(current != null ? current.ChoiceB : KillRewardChoice.None);
+        }
+
+        /// <summary>替换面板：选中第 index 行后确认。</summary>
+        public void ChooseCard(int index)
+        {
+            if (current == null || !current.SelectCard(index))
+            {
+                return;
+            }
+
+            Resolve(current, KillRewardChoice.SwapCard);
+        }
+
+        /// <summary>替换面板：放弃替换，恢复至满生命。</summary>
+        public void ChooseHeal()
+        {
+            Choose(KillRewardChoice.HealInstead);
         }
 
         /// <summary>按默认项直接结算（做「确定 / 跳过」按钮用）。</summary>

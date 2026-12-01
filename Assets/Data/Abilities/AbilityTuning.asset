@@ -1,4 +1,4 @@
-%YAML 1.1
+﻿%YAML 1.1
 %TAG !u! tag:unity3d.com,2011:
 --- !u!114 &11400000
 MonoBehaviour:
@@ -50,6 +50,7 @@ MonoBehaviour:
       DamageTakenBonusPercent: 0
       HealAmount: 0
       HealPerSecond: 0
+      HealPercentPerSecond: 0
       ShieldAmount: 0
       ShieldSeconds: 0
       DamageReductionBonus: 0
@@ -109,6 +110,7 @@ MonoBehaviour:
       DamageTakenBonusPercent: 0
       HealAmount: 0
       HealPerSecond: 0
+      HealPercentPerSecond: 0
       ShieldAmount: 0
       ShieldSeconds: 0
       DamageReductionBonus: 0
@@ -168,6 +170,7 @@ MonoBehaviour:
       DamageTakenBonusPercent: 0
       HealAmount: 0
       HealPerSecond: 0
+      HealPercentPerSecond: 0
       ShieldAmount: 0
       ShieldSeconds: 0
       DamageReductionBonus: 0
@@ -231,6 +234,7 @@ MonoBehaviour:
       DamageTakenBonusPercent: 0
       HealAmount: 10
       HealPerSecond: 0
+      HealPercentPerSecond: 0
       ShieldAmount: 0
       ShieldSeconds: 0
       DamageReductionBonus: 0.3
@@ -294,6 +298,7 @@ MonoBehaviour:
       DamageTakenBonusPercent: 0.15
       HealAmount: 0
       HealPerSecond: 0
+      HealPercentPerSecond: 0
       ShieldAmount: 0
       ShieldSeconds: 0
       DamageReductionBonus: 0
@@ -361,6 +366,7 @@ MonoBehaviour:
       DamageTakenBonusPercent: 0
       HealAmount: 0
       HealPerSecond: 0
+      HealPercentPerSecond: 0
       ShieldAmount: 0
       ShieldSeconds: 0
       DamageReductionBonus: 0
@@ -424,6 +430,7 @@ MonoBehaviour:
       DamageTakenBonusPercent: 0
       HealAmount: 0
       HealPerSecond: 0
+      HealPercentPerSecond: 0
       ShieldAmount: 0
       ShieldSeconds: 0
       DamageReductionBonus: 0
@@ -483,6 +490,7 @@ MonoBehaviour:
       DamageTakenBonusPercent: 0
       HealAmount: 0
       HealPerSecond: 0
+      HealPercentPerSecond: 0
       ShieldAmount: 0
       ShieldSeconds: 0
       DamageReductionBonus: 0
@@ -546,6 +554,7 @@ MonoBehaviour:
       DamageTakenBonusPercent: 0
       HealAmount: 15
       HealPerSecond: 0
+      HealPercentPerSecond: 0
       ShieldAmount: 0
       ShieldSeconds: 0
       DamageReductionBonus: 0
@@ -609,6 +618,7 @@ MonoBehaviour:
       DamageTakenBonusPercent: 0
       HealAmount: 0
       HealPerSecond: 0
+      HealPercentPerSecond: 0
       ShieldAmount: 0
       ShieldSeconds: 0
       DamageReductionBonus: 0
@@ -636,8 +646,8 @@ MonoBehaviour:
         Note: 
     - Persona: 2
       Slot: 0
-      AbilityName: "\u65AF\u5DF4\u8FBE\u97E7\u6027"
-      Description: "\u300C\u534A\u4E3E\u76FE\u300D\u59FF\u6001\uFF1A\u57FA\u7840\u9632\u5FA1 +8\uFF1B\u6BCF\u79D2\u56DE\u590D 0.5 \u751F\u547D\u3002"
+      AbilityName: "\u65AF\u5DF4\u8FBE\u7684\u97E7\u6027"
+      Description: "\u300C\u534A\u4E3E\u76FE\u300D\u59FF\u6001\uFF1A\u57FA\u7840\u9632\u5FA1 +8\uFF1B\u6BCF\u79D2\u6062\u590D 3% \u751F\u547D\u4E0A\u9650\uFF08\u751F\u547D 116 \u65F6\u4E3A 3.48/s\uFF0C\u968F\u751F\u547D\u4E0A\u9650\u7F29\u653E\uFF09\u3002"
       Shape: 0
       RequiresPointerTarget: 0
       ImmobileSeconds: 0
@@ -667,7 +677,8 @@ MonoBehaviour:
       KnockbackCells: 0
       DamageTakenBonusPercent: 0
       HealAmount: 0
-      HealPerSecond: 0.5
+      HealPerSecond: 0
+      HealPercentPerSecond: 0.03
       ShieldAmount: 0
       ShieldSeconds: 0
       DamageReductionBonus: 0
@@ -687,7 +698,7 @@ MonoBehaviour:
       RequiredHitsForTrigger: 0
       TriggerWindowSeconds: 0
       StunResistanceSeconds: 0
-      Notes: 
+      Notes: "3% \u6309\u751F\u547D\u4E0A\u9650\u7ED3\u7B97\u800C\u4E0D\u662F\u56FA\u5B9A\u503C\uFF1A\u590D\u5236\u4F53\u751F\u547D \u221220% \u65F6\u56DE\u590D\u91CF\u540C\u6B65\u7F29\u6C34\uFF0C\u907F\u514D\u56FA\u5B9A\u56DE\u8840\u5728\u4F4E\u8840\u91CF\u5355\u4F4D\u4E0A\u300C\u76F8\u5BF9\u53D8\u5F3A\u300D\u3002"
       EffectRefs:
       - EffectId: 9
         Scope: 1
@@ -735,6 +746,7 @@ MonoBehaviour:
       DamageTakenBonusPercent: 0
       HealAmount: 0
       HealPerSecond: 0
+      HealPercentPerSecond: 0
       ShieldAmount: 0
       ShieldSeconds: 0
       DamageReductionBonus: 0
@@ -794,6 +806,7 @@ MonoBehaviour:
       DamageTakenBonusPercent: 0
       HealAmount: 0
       HealPerSecond: 0
+      HealPercentPerSecond: 0
       ShieldAmount: 0
       ShieldSeconds: 0
       DamageReductionBonus: 0
@@ -826,13 +839,13 @@ MonoBehaviour:
     - Persona: 2
       Slot: 3
       AbilityName: "\u7EDD\u5BF9\u9632\u5FA1"
-      Description: "\u300C\u5168\u4E3E\u76FE\u300D2s\uFF1A\u6B63\u524D\u65B9 180\xB0 \u6247\u5F62\u53D7\u4F24 \u221290%\uFF1B\u81EA\u8EAB\u79FB\u901F \u221250%\uFF1B\u7981\u6B62\u666E\u653B\u4E0E\u672C\u6211\u6280\u80FD\uFF1B\u53EF\u518D\u6B21\u70B9\u51FB\u63D0\u524D\u89E3\u9664\uFF1BCD 5s\u3002"
+      Description: "\u300C\u5168\u4E3E\u76FE\u300D2s\uFF1A\u6B63\u524D\u65B9 180\xB0 \u6247\u5F62\u53D7\u4F24 \u221290%\uFF1B\u81EA\u8EAB\u79FB\u901F \u221250%\uFF1B\u7981\u6B62\u666E\u653B\u4E0E\u672C\u6211\u6280\u80FD\uFF1B\u53EF\u518D\u6B21\u70B9\u51FB\u63D0\u524D\u89E3\u9664\uFF1BCD 3s\u3002"
       Shape: 1
       RequiresPointerTarget: 0
       ImmobileSeconds: 0
       InvulnerableDuring: 0
       CanCancelEarly: 1
-      CooldownSeconds: 5
+      CooldownSeconds: 3
       WindupSeconds: 0
       DurationSeconds: 2
       RangeCells: 0
@@ -857,6 +870,7 @@ MonoBehaviour:
       DamageTakenBonusPercent: 0
       HealAmount: 0
       HealPerSecond: 0
+      HealPercentPerSecond: 0
       ShieldAmount: 0
       ShieldSeconds: 0
       DamageReductionBonus: 0
@@ -889,7 +903,7 @@ MonoBehaviour:
     - Persona: 2
       Slot: 4
       AbilityName: "\u72C2\u6218"
-      Description: "\u6295\u77DB\u524D\u65B9 5 \u683C\uFF08\u5F39\u901F 8 \u683C/s\uFF0C\u5BBD 1 \u683C\uFF09\uFF0C\u9996\u4E2A\u76EE\u6807 8 \u4F24\u5BB3\uFF1B\u968F\u540E\u300C\u5355\u5200\u72C2\u6218\u300D3s\uFF1A\u9632\u5FA1 \u221230%\uFF0C\u5E73A \u6539\u5355\u5200\uFF08\u5C04\u7A0B 1 \u683C\u3001\u5355\u53D1 2 \u4F24\u5BB3\u3001\u95F4\u9694 0.5s\uFF09\uFF1B\u59FF\u6001\u7ED3\u675F 1.5s\u300C\u91CD\u65B0\u88C5\u5907\u300D\u786C\u76F4\uFF08\u79FB\u901F \u221230%\u3001\u65E0\u6CD5\u653B\u51FB\uFF09\uFF1BCD 6s\u3002"
+      Description: "\u6295\u77DB\u524D\u65B9 5 \u683C\uFF08\u5F39\u901F 8 \u683C/s\uFF0C\u5BBD 1 \u683C\uFF09\uFF0C\u9996\u4E2A\u76EE\u6807 8 \u4F24\u5BB3\uFF1B\u968F\u540E\u300C\u5355\u5200\u72C2\u6218\u300D3s\uFF1A\u9632\u5FA1 \u221230%\u3001\u79FB\u901F +50%\uFF0C\u5E73A \u6539\u5355\u5200\uFF08\u5C04\u7A0B 1 \u683C\u3001\u5355\u53D1 2 \u4F24\u5BB3\u3001\u95F4\u9694 0.5s\uFF09\uFF1B\u59FF\u6001\u7ED3\u675F 1.5s\u300C\u91CD\u65B0\u88C5\u5907\u300D\u786C\u76F4\uFF08\u79FB\u901F \u221230%\u3001\u65E0\u6CD5\u653B\u51FB\uFF09\uFF1BCD 6s\u3002"
       Shape: 3
       RequiresPointerTarget: 0
       ImmobileSeconds: 0
@@ -920,11 +934,12 @@ MonoBehaviour:
       DamageTakenBonusPercent: 0
       HealAmount: 0
       HealPerSecond: 0
+      HealPercentPerSecond: 0
       ShieldAmount: 0
       ShieldSeconds: 0
       DamageReductionBonus: 0
       DamageTakenMultiplier: 0
-      MoveSpeedMultiplier: 0
+      MoveSpeedMultiplier: 1.5
       MoveSpeedScalesWithHealth: 0
       AttackSpeedMultiplier: 0
       DefenseMultiplier: 0.7
@@ -939,7 +954,7 @@ MonoBehaviour:
       RequiredHitsForTrigger: 0
       TriggerWindowSeconds: 0
       StunResistanceSeconds: 0
-      Notes: "\u5355\u5200\u5C04\u7A0B 1 \u683C\u4E0E\u7ED3\u675F\u540E 1.5s \u7684 \u221230% \u79FB\u901F/\u7981\u6B62\u653B\u51FB\u5199\u5728\u63CF\u8FF0\u91CC\uFF1A\u8FD9\u4E24\u9879\u5206\u522B\u5C5E\u4E8E\u300C\u5E73A \u8986\u76D6\u300D\u4E0E\u300C\u8106\u5F31\u671F\u300D\uFF0C\u6218\u6597\u5C42\u6309\u65F6\u95F4\u8F74\u5B9E\u73B0\u3002"
+      Notes: "\u5355\u5200\u5C04\u7A0B 1 \u683C\u4E0E\u7ED3\u675F\u540E 1.5s \u7684 \u221230% \u79FB\u901F/\u7981\u6B62\u653B\u51FB\u5199\u5728\u63CF\u8FF0\u91CC\uFF1A\u8FD9\u4E24\u9879\u5206\u522B\u5C5E\u4E8E\u300C\u5E73A \u8986\u76D6\u300D\uFF08CombatStances.BerserkSpec.BasicAttackRangeOverride\uFF09\u4E0E\u300C\u8106\u5F31\u671F\u300D\uFF08BerserkRecovery \u59FF\u6001\uFF09\uFF0C\u6218\u6597\u5C42\u6309\u65F6\u95F4\u8F74\u5B9E\u73B0\u3002\u79FB\u901F +50% \u7531\u672C\u6761\u5B9A\u4E49\u6CE8\u518C\u4E3A\u9650\u65F6\u4FEE\u6B63\uFF0C\u59FF\u6001\u8868\u4E0D\u91CD\u590D\u4E58\uFF0C\u907F\u514D\u53E0\u6210 \xD72.25\u3002"
       EffectRefs:
       - EffectId: 1
         Scope: 2
@@ -987,6 +1002,7 @@ MonoBehaviour:
       DamageTakenBonusPercent: 0
       HealAmount: 0
       HealPerSecond: 0
+      HealPercentPerSecond: 0
       ShieldAmount: 0
       ShieldSeconds: 0
       DamageReductionBonus: 0
@@ -1046,6 +1062,7 @@ MonoBehaviour:
       DamageTakenBonusPercent: 0
       HealAmount: 0
       HealPerSecond: 0
+      HealPercentPerSecond: 0
       ShieldAmount: 0
       ShieldSeconds: 0
       DamageReductionBonus: 0
@@ -1105,6 +1122,7 @@ MonoBehaviour:
       DamageTakenBonusPercent: 0
       HealAmount: 0
       HealPerSecond: 0
+      HealPercentPerSecond: 0
       ShieldAmount: 0
       ShieldSeconds: 0
       DamageReductionBonus: 0
@@ -1168,6 +1186,7 @@ MonoBehaviour:
       DamageTakenBonusPercent: 0
       HealAmount: 12
       HealPerSecond: 0
+      HealPercentPerSecond: 0
       ShieldAmount: 0
       ShieldSeconds: 0
       DamageReductionBonus: 0.2
@@ -1231,6 +1250,7 @@ MonoBehaviour:
       DamageTakenBonusPercent: 0
       HealAmount: 0
       HealPerSecond: 0
+      HealPercentPerSecond: 0
       ShieldAmount: 0
       ShieldSeconds: 0
       DamageReductionBonus: 0
@@ -1294,6 +1314,7 @@ MonoBehaviour:
       DamageTakenBonusPercent: 0
       HealAmount: 0
       HealPerSecond: 0
+      HealPercentPerSecond: 0
       ShieldAmount: 0
       ShieldSeconds: 0
       DamageReductionBonus: 0
@@ -1353,6 +1374,7 @@ MonoBehaviour:
       DamageTakenBonusPercent: 0
       HealAmount: 0
       HealPerSecond: 0
+      HealPercentPerSecond: 0
       ShieldAmount: 0
       ShieldSeconds: 0
       DamageReductionBonus: 0
@@ -1412,6 +1434,7 @@ MonoBehaviour:
       DamageTakenBonusPercent: 0
       HealAmount: 0
       HealPerSecond: 0
+      HealPercentPerSecond: 0
       ShieldAmount: 0
       ShieldSeconds: 0
       DamageReductionBonus: 0
@@ -1423,6 +1446,7 @@ MonoBehaviour:
       DefenseFlatBonus: 0
       AttackIntervalOverride: 0
       BasicAttackDamageOverride: 0
+      StatModifiersOnTargets: 1
       MaxStacks: 0
       StackDurationSeconds: 0
       StackDamageBonus: 0
@@ -1479,6 +1503,7 @@ MonoBehaviour:
       DamageTakenBonusPercent: 0
       HealAmount: 25
       HealPerSecond: 0
+      HealPercentPerSecond: 0
       ShieldAmount: 0
       ShieldSeconds: 0
       DamageReductionBonus: 0
@@ -1542,6 +1567,7 @@ MonoBehaviour:
       DamageTakenBonusPercent: 0
       HealAmount: 0
       HealPerSecond: 0
+      HealPercentPerSecond: 0
       ShieldAmount: 0
       ShieldSeconds: 0
       DamageReductionBonus: 0
@@ -1553,6 +1579,7 @@ MonoBehaviour:
       DefenseFlatBonus: 0
       AttackIntervalOverride: 0
       BasicAttackDamageOverride: 0
+      StatModifiersOnTargets: 1
       MaxStacks: 0
       StackDurationSeconds: 0
       StackDamageBonus: 0

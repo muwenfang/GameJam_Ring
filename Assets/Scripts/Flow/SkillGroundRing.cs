@@ -13,6 +13,9 @@ namespace Ring.Flow
     public sealed class SkillGroundRing : MonoBehaviour
     {
         private const float YSquash = 0.42f;
+        private const float GrowDuration = 0.18f;
+        private const float FadeStart = 0.70f;
+        private const float FadeDuration = 0.16f;
 
         private static Sprite sharedRingSprite;
 
@@ -77,10 +80,11 @@ namespace Ring.Flow
                 return;
             }
 
-            // 0.00–0.14 淡入，0.68 之后淡出；同时从 0.68 倍扩到 1 倍，像一圈扩散的光。
+            // 光圈要“来得快、收得也快”：0.00–0.14 淡入，0.18 就扩到最大；
+            // 0.70 开始收，0.16 内迅速消失，不再拖一条长长的尾光。
             float appear = Mathf.SmoothStep(0f, 1f, Mathf.Clamp01(t / 0.14f));
-            float fade = 1f - Mathf.SmoothStep(0f, 1f, Mathf.Clamp01((t - 0.68f) / 0.32f));
-            float grow = Mathf.Lerp(0.68f, 1f, Mathf.SmoothStep(0f, 1f, Mathf.Clamp01(t / 0.32f)));
+            float fade = 1f - Mathf.SmoothStep(0f, 1f, Mathf.Clamp01((t - FadeStart) / FadeDuration));
+            float grow = Mathf.Lerp(0.68f, 1f, Mathf.SmoothStep(0f, 1f, Mathf.Clamp01(t / GrowDuration)));
 
             float width = diameter * grow;
             transform.localScale = new Vector3(width, width * YSquash, 1f);

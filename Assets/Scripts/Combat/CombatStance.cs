@@ -71,6 +71,8 @@ namespace Ring.Combat
             // 平A 改单刀：射程 1 格、单发 2 伤害、间隔 0.5s。
             // 伤害与间隔由技能定义的 BasicAttackDamageOverride / AttackIntervalOverride 走修正器，
             // 射程无法用修正器下调，改由姿态表覆盖。
+            // 移速 +50% 不写在这里：它由技能定义的 MoveSpeedMultiplier 注册为限时修正，
+            // 姿态保持 ×1，否则两处叠加会变成 ×2.25。
             BasicAttackRangeOverride = 1f,
             EndLagStanceId = BerserkRecovery,
             EndLagDuration = 1.5f
