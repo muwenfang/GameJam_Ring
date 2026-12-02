@@ -186,6 +186,120 @@ namespace Ring.EditorTools
             return -(112f + gap);
         }
 
+        /// <summary>
+        /// 一格里能放下最难的那条文案的宽度：单行式「特质 蒸汽机械师」8 个字 ×17 号 ≈ 136，
+        /// 加上 Label 左右各 4 的内缩，格子至少要 144；取 148 留一点余量，同时保证整排不越过血条。
+        /// </summary>
+        private const float SlotChipPreferredWidth = 148f;
+
+        [MenuItem("钟声/界面/加宽 HUD 技能槽格（场景）", false, 44)]
+        private static void WidenSlotChips()
+        {
+            BattleHud hud = Object.FindObjectOfType<BattleHud>(true);
+            if (hud == null)
+            {
+                Debug.LogWarning("[HUD] 场景里没有 BattleHud，先用「钟声 / 界面 / 生成战斗 HUD（场景）」。");
+                return;
+            }
+
+            var so = new SerializedObject(hud);
+            int changed = WidenRow(so, "playerTraitRow", "玩家") + WidenRow(so, "opponentTraitRow", "对手");
+
+            // 兜底宽度也一起改：场景里这个字段是序列化过的旧值（112），不会跟着代码默认值变，
+            // 而「一格都没搭」时运行时就按它补建。
+            SerializedProperty fallback = so.FindProperty("traitSlotWidth");
+            if (fallback != null && !Mathf.Approximately(fallback.floatValue, SlotChipPreferredWidth))
+            {
+                fallback.floatValue = SlotChipPreferredWidth;
+                so.ApplyModifiedPropertiesWithoutUndo();
+                changed++;
+            }
+
+            if (changed == 0)
+            {
+                Debug.Log("[HUD] 技能槽格已经是目标宽度（" + SlotChipPreferredWidth + "），没有改动。", hud);
+                return;
+            }
+
+            EditorSceneManager.MarkSceneDirty(hud.gameObject.scene);
+            Debug.Log(
+                "[HUD] 已调整 " + changed + " 处宽度到 " + SlotChipPreferredWidth
+                + "（槽格 + 兜底值）：「特质 蒸汽机械师」这类最长文案不会再被右边的格子盖住。"
+                + "第 5 格由运行时补建时会沿用同一尺寸。", hud);
+        }
+
+        /// <summary>把一侧槽位行里的每个格子调到目标宽度（受行宽约束），返回实际改动的格数。</summary>
+        private static int WidenRow(SerializedObject so, string propertyName, string side)
+        {
+            SerializedProperty property = so.FindProperty(propertyName);
+            var row = property != null ? property.objectReferenceValue as RectTransform : null;
+            if (row == null)
+            {
+                return 0;
+            }
+
+            int count = Mathf.Max(1, row.childCount);
+            var group = row.GetComponent<HorizontalLayoutGroup>();
+            float spacing = group != null ? group.spacing : 8f;
+            float rowWidth = MeasureRowWidth(row);
+
+            // 整排总宽不能超过槽位行（行本身已经窄于血条），所以先按行宽反算每格上限。
+            float fit = (rowWidth - spacing * (count - 1)) / count;
+            float target = Mathf.Floor(Mathf.Min(SlotChipPreferredWidth, fit));
+
+            if (target < 48f)
+            {
+                Debug.LogWarning(
+                    "[HUD] " + side + " 槽位行只有 " + rowWidth.ToString("0") + " 宽，"
+                    + "反算出来每格不足 48，没有改动。请先把槽位行（" + propertyName + "）拉宽。", row);
+                return 0;
+            }
+
+            int changed = 0;
+            for (int i = 0; i < row.childCount; i++)
+            {
+                var chip = row.GetChild(i) as RectTransform;
+                if (chip == null || chip.GetComponentInChildren<Text>(true) == null)
+                {
+                    continue;
+                }
+
+                if (Mathf.Approximately(chip.sizeDelta.x, target))
+                {
+                    continue;
+                }
+
+                Undo.RecordObject(chip, "加宽 HUD 技能槽格");
+                chip.sizeDelta = new Vector2(target, chip.sizeDelta.y);
+                EditorUtility.SetDirty(chip);
+                changed++;
+            }
+
+            Debug.Log(
+                "[HUD] " + side + " 槽位格宽度 → " + target
+                + "（" + row.childCount + " 格 ×" + target + " + 间距 " + spacing
+                + " = " + (target * Mathf.Max(1, row.childCount) + spacing * (Mathf.Max(1, row.childCount) - 1))
+                + "，行宽 " + rowWidth.ToString("0.0") + "）", row);
+            return changed;
+        }
+
+        /// <summary>
+        /// 槽位行的实际宽度。它是左右拉伸的（anchors 0..1、sizeDelta.x = -20），
+        /// 编辑模式下偶尔还没排版出 rect，这时按父级宽度 + sizeDelta 推算。
+        /// </summary>
+        private static float MeasureRowWidth(RectTransform row)
+        {
+            float width = row.rect.width;
+            if (width > 1f)
+            {
+                return width;
+            }
+
+            var parent = row.parent as RectTransform;
+            float parentWidth = parent != null && parent.rect.width > 1f ? parent.rect.width : 817f;
+            return parentWidth + row.sizeDelta.x;
+        }
+
         [MenuItem("钟声/界面/校验 HUD 接线", false, 42)]
         private static void ValidateHud()
         {
@@ -275,6 +389,29 @@ namespace Ring.EditorTools
             if (row.childCount < AbilitySlots.Count)
             {
                 tooFewSlots.Add(side + " " + propertyName + " 只有 " + row.childCount + " 格");
+            }
+
+            // 格子太窄时文字会溢出到右边的格子上、被底色盖住，看起来像「字缺了一截」。
+            var group = row.GetComponent<HorizontalLayoutGroup>();
+            float spacing = group != null ? group.spacing : 8f;
+            float rowWidth = MeasureRowWidth(row);
+            float chipsWidth = 0f;
+            for (int i = 0; i < row.childCount; i++)
+            {
+                var chip = row.GetChild(i) as RectTransform;
+                if (chip != null)
+                {
+                    chipsWidth += chip.sizeDelta.x;
+                }
+            }
+
+            chipsWidth += spacing * Mathf.Max(0, row.childCount - 1);
+            if (rowWidth > 1f && chipsWidth > rowWidth + 0.5f)
+            {
+                Debug.LogWarning(
+                    "[HUD] " + side + " 的 " + propertyName + " 里 " + row.childCount + " 个格子总宽 " + chipsWidth.ToString("0")
+                    + " 已超过行宽 " + rowWidth.ToString("0") + "，文字会被相邻格子的底色盖住。"
+                    + "用菜单「钟声 / 界面 / 加宽 HUD 技能槽格（场景）」按行宽反算一次，或手工调窄。", row);
             }
         }
 

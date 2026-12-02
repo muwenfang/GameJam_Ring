@@ -4,12 +4,12 @@ namespace Ring.Characters
     /// 「现在挂在 Visual 上的是哪一套序列帧」。
     ///
     /// 与 <see cref="PersonaId"/> 分开的原因：未集齐完整人设时场上是**默认形象**
-    /// （Assets/Resources/DefaultCharacter，只有待机/移动/跳跃/闪避），它不对应任何数值人设；
-    /// 而钟表师至今没有美术，落到默认形象上占位。两者混用会让「形象 == 人设」的假设站不住。
+    /// （Assets/Resources/DefaultCharacter，只有待机/移动/跳跃/闪避），它不对应任何数值人设。
+    /// 两者混用会让「形象 == 人设」的假设站不住。
     /// </summary>
     public enum VisualSkin
     {
-        /// <summary>默认形象：未集齐完整人设时的本体（也用于没有美术的钟表师占位）。</summary>
+        /// <summary>默认形象：未集齐完整人设时的本体。</summary>
         Default = 0,
 
         /// <summary>剑客：Assets/Resources/Swordsman。</summary>

@@ -21,7 +21,8 @@ namespace Ring.Bells
                 return false;
             }
 
-            return CountRedistributableTraits(context.Registry.GetRedistributable()) > 0;
+            // 至少要有两个持牌者才能配对交换；只有 1 个可分配者时敲了也换不动。
+            return CountTraitHolders(context.Registry.GetRedistributable()) >= 2;
         }
 
         public override BellResult Execute(BellContext context)
@@ -100,12 +101,15 @@ namespace Ring.Bells
             return result;
         }
 
-        private static int CountRedistributableTraits(IReadOnlyList<IBellParticipant> targets)
+        private static int CountTraitHolders(IReadOnlyList<IBellParticipant> targets)
         {
             int count = 0;
             for (int i = 0; i < targets.Count; i++)
             {
-                count += targets[i].Traits.Count;
+                if (targets[i].Traits.Count > 0)
+                {
+                    count++;
+                }
             }
 
             return count;

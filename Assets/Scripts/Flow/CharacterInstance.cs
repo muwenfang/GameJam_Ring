@@ -27,6 +27,10 @@ namespace Ring.Flow
         private bool skillVisualActive;
         private PersonaId skillVisualPersona = PersonaId.Swordsman;
 
+        /// <summary>最近一次构建出来的常驻皮肤，用来发现「卡牌变了但形象没刷新」的过期状态。</summary>
+        private VisualSkin builtSkin;
+        private bool visualBuilt;
+
         [Header("血量（运行时）")]
         [SerializeField] private float maxHealth = 100f;
         [SerializeField] private float currentHealth = 100f;
@@ -193,6 +197,84 @@ namespace Ring.Flow
         }
 
         /// <summary>
+        /// 形象的「集齐」口径：五格（特质 / 普攻 / 本我 / 自我 / 超我）必须全是同一个人设，
+        /// 只有这时才常驻完整人设形象。<see cref="HasCompleteSet"/> 是钟声 B13/B14 的 4 格口径
+        /// （不含普攻），两件事不要混用。
+        /// 普攻槽目前无法被替换（击杀奖励只收技能/特质），所以实际只有「本命人设」能凑齐五格。
+        /// </summary>
+        public bool HasCompletePersonaVisual
+        {
+            get
+            {
+                PersonaId persona;
+                return TryGetCompletePersonaVisual(out persona);
+            }
+        }
+
+        /// <summary>
+        /// 直接扫 Loadout 的五张卡，找出五格同人设的那一套。
+        /// 不复用 AbilityCards.TryGetCompletePersona：那条路径每次调用都会 new List，
+        /// 而这里会在每帧的形象检查里被调用，必须零分配。
+        /// </summary>
+        private bool TryGetCompletePersonaVisual(out PersonaId persona)
+        {
+            persona = PersonaId.Swordsman;
+            AbilityLoadout loadout = Loadout;
+            if (loadout == null)
+            {
+                return false;
+            }
+
+            IReadOnlyList<AbilityCard> cards = loadout.Cards;
+            int count = cards == null ? 0 : cards.Count;
+            for (int p = 0; p < PersonaIds.Count; p++)
+            {
+                persona = (PersonaId)p;
+                bool hasTrait = false;
+                bool hasBasic = false;
+                bool hasId = false;
+                bool hasEgo = false;
+                bool hasSuperego = false;
+
+                for (int i = 0; i < count; i++)
+                {
+                    AbilityCard card = cards[i];
+                    if (card.Persona != persona)
+                    {
+                        continue;
+                    }
+
+                    switch (card.Slot)
+                    {
+                        case AbilitySlot.Trait:
+                            hasTrait = true;
+                            break;
+                        case AbilitySlot.BasicAttack:
+                            hasBasic = true;
+                            break;
+                        case AbilitySlot.Id:
+                            hasId = true;
+                            break;
+                        case AbilitySlot.Ego:
+                            hasEgo = true;
+                            break;
+                        case AbilitySlot.Superego:
+                            hasSuperego = true;
+                            break;
+                    }
+                }
+
+                if (hasTrait && hasBasic && hasId && hasEgo && hasSuperego)
+                {
+                    return true;
+                }
+            }
+
+            persona = PersonaId.Swordsman;
+            return false;
+        }
+
+        /// <summary>
         /// 特质决定的人设：手上持有哪个人设的特质，就是哪个人设。
         /// 多张特质时取最后获得的那张（夺取别人的特质立刻改变你的身份）；
         /// 一张特质都没有时退回剑士。
@@ -243,19 +325,20 @@ namespace Ring.Flow
 
         /// <summary>
         /// 常驻形象（不施放技能时的样子）：
-        /// 未集齐完整人设 → 默认形象（Assets/Resources/DefaultCharacter）；
-        /// 集齐完整人设 → 拼成的那套人设，使用它的全套动画资源。
+        /// 五格没有全同人设 → 默认形象（Assets/Resources/DefaultCharacter）；
+        /// 五格全同人设 → 那套人设，使用它的全套动画资源。
         /// </summary>
         public PersonaId BaseVisualPersona
         {
             get
             {
-                if (!HasCompleteSet)
+                PersonaId persona;
+                if (!TryGetCompletePersonaVisual(out persona))
                 {
                     return PersonaId.Swordsman;
                 }
 
-                return ResolveVisualPersona(CompletedPersona);
+                return ResolveVisualPersona(persona);
             }
         }
 
@@ -263,12 +346,13 @@ namespace Ring.Flow
         {
             get
             {
-                if (!HasCompleteSet)
+                PersonaId persona;
+                if (!TryGetCompletePersonaVisual(out persona))
                 {
                     return VisualSkin.Default;
                 }
 
-                return VisualSkins.Of(CompletedPersona);
+                return VisualSkins.Of(persona);
             }
         }
 
@@ -293,8 +377,103 @@ namespace Ring.Flow
             get { return skillVisualPersona; }
         }
 
+        // ---------- 运动体驱动序列帧（玩家与 AI 共用同一条链路） ----------
+
         /// <summary>
-        /// 使用某个技能前调用：未集齐完整人设时，临时切到技能所属人设的形象，
+        /// 由 <see cref="CombatBody"/> 在移动输入变化时调用：把「是否在移动」同步给当前形象的序列帧组件。
+        ///
+        /// 为什么挂在运动体而不是 PlayerMotor：AI 只调用 <c>CombatBody.SetMoveInput</c> /
+        /// <c>RequestJump</c>，永远走不到玩家适配层。此前跑动/跳跃分镜只挂在 PlayerMotor 上，
+        /// 结果 AI 角色移动与起跳时画面完全不动（默认形象是混装时的常驻形象，最容易被看到）。
+        /// </summary>
+        public void NotifyVisualMoving(bool moving)
+        {
+            Transform visual = GetVisualTransform();
+            if (visual == null)
+            {
+                return;
+            }
+
+            SwordsmanSpriteAnimation sword = GetEnabledComponent<SwordsmanSpriteAnimation>(visual);
+            if (sword != null)
+            {
+                sword.SetMoving(moving);
+            }
+
+            SpartanSpriteAnimation spartan = GetEnabledComponent<SpartanSpriteAnimation>(visual);
+            if (spartan != null)
+            {
+                spartan.SetMoving(moving);
+            }
+
+            ElfRangerSpriteAnimation ranger = GetEnabledComponent<ElfRangerSpriteAnimation>(visual);
+            if (ranger != null)
+            {
+                ranger.SetMoving(moving);
+            }
+
+            SteamMechanicSpriteAnimation steam = GetEnabledComponent<SteamMechanicSpriteAnimation>(visual);
+            if (steam != null)
+            {
+                steam.SetMoving(moving);
+            }
+
+            ClockmakerSpriteAnimation clockmaker = GetEnabledComponent<ClockmakerSpriteAnimation>(visual);
+            if (clockmaker != null)
+            {
+                clockmaker.SetMoving(moving);
+            }
+
+            DefaultCharacterSpriteAnimation fallback = GetEnabledComponent<DefaultCharacterSpriteAnimation>(visual);
+            if (fallback != null)
+            {
+                fallback.SetMoving(moving);
+            }
+        }
+
+        /// <summary>由运动体在起跳成功后调用：播当前形象自己的跳跃分镜（没有该分镜的形象自动忽略）。</summary>
+        public void NotifyVisualJump()
+        {
+            Transform visual = GetVisualTransform();
+            if (visual == null)
+            {
+                return;
+            }
+
+            SpartanSpriteAnimation spartan = GetEnabledComponent<SpartanSpriteAnimation>(visual);
+            if (spartan != null)
+            {
+                spartan.PlayJump();
+            }
+
+            ElfRangerSpriteAnimation ranger = GetEnabledComponent<ElfRangerSpriteAnimation>(visual);
+            if (ranger != null)
+            {
+                ranger.PlayJump();
+            }
+
+            SteamMechanicSpriteAnimation steam = GetEnabledComponent<SteamMechanicSpriteAnimation>(visual);
+            if (steam != null)
+            {
+                steam.PlayJump();
+            }
+
+            ClockmakerSpriteAnimation clockmaker = GetEnabledComponent<ClockmakerSpriteAnimation>(visual);
+            if (clockmaker != null)
+            {
+                clockmaker.PlayJump();
+            }
+
+            DefaultCharacterSpriteAnimation fallback = GetEnabledComponent<DefaultCharacterSpriteAnimation>(visual);
+            if (fallback != null)
+            {
+                fallback.PlayJump();
+            }
+            // 剑士没有跳跃序列帧：保持当前帧，纵向起伏交给 JumpOffset。
+        }
+
+        /// <summary>
+        /// 使用某个技能前调用：五格还没有集齐同一人设时，临时切到技能所属人设的形象，
         /// 让对应动画组件（攻击/冲刺/治疗/举盾等）能够播放。
         /// 平A 也算一次技能表现：默认形象没有攻击帧，剑士平A 同样要切成剑客。
         /// 返回是否真的发生了切换。
@@ -302,8 +481,8 @@ namespace Ring.Flow
         /// <param name="skillPersona">技能所属人设。</param>
         public bool BeginSkillVisual(PersonaId skillPersona)
         {
-            // 集齐完整人设后直接用本命全套动画，不再为技能切形。
-            if (HasCompleteSet || !HasPersonaArt(skillPersona))
+            // 五格同人设后直接用本命全套动画，不再为技能切形。
+            if (HasCompletePersonaVisual || !HasPersonaArt(skillPersona))
             {
                 return false;
             }
@@ -544,6 +723,13 @@ namespace Ring.Flow
             {
                 CaptureSnapshot();
                 nextSnapshotTime = combatTime + snapshots.Interval;
+            }
+
+            // 防御性重同步：卡牌变化后如果 RefreshLoadout 没跑到（或集齐判定刚好切换），
+            // 常驻皮肤会停在旧形象上——每帧比一次，发现过期就重建。
+            if (visualBuilt && !skillVisualActive && VisualSkin != builtSkin)
+            {
+                BuildVisual();
             }
         }
 
@@ -1237,11 +1423,14 @@ namespace Ring.Flow
             renderer.sortingOrder = isPlayer ? 10 : 5;
 
             // 形象规则：
-            // 1) 未集齐完整人设：常驻默认形象（DefaultCharacter，待机/移动/跳跃/闪避），
-            //    放技能时由 BeginSkillVisual 临时切形；
-            // 2) 集齐完整人设：常驻该人设，直接使用全套动画资源。
+            // 1) 五格（特质/普攻/本我/自我/超我）没有全同人设：常驻默认形象（DefaultCharacter，
+            //    待机/移动/跳跃/闪避），放技能时由 BeginSkillVisual 临时切形；
+            // 2) 五格全同人设：常驻该人设，直接使用全套动画资源。
             // 颜色、尺寸与脚底对齐全部交给动画组件接管，这里不能再套占位色块。
-            RefreshVisualAnimation(go, VisualSkin);
+            VisualSkin target = VisualSkin;
+            RefreshVisualAnimation(go, target);
+            builtSkin = target;
+            visualBuilt = true;
         }
 
         /// <summary>

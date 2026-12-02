@@ -36,8 +36,12 @@ namespace Ring.UI
         private const float MapInfoHeight = 44f;
         private const float MapInfoGap = 4f;
 
-        /// <summary>单个能力槽格：宽 112、高 58（上行槽位名 13、下行人设名 20）。5 格 + 4 间距 = 592，塞得进 796 的槽位行。</summary>
-        private const float SlotChipWidth = 112f;
+        /// <summary>
+        /// 单个能力槽格：宽 148、高 58（上行槽位名 13、下行人设名 20）。
+        /// 5 格 ×148 + 4 ×8 间距 = 772，仍在 796 的槽位行（血条 817）以内；
+        /// 112 宽时「蒸汽机械师」这类 5 字人设会顶到格子边缘，所以留出这段余量。
+        /// </summary>
+        private const float SlotChipWidth = 148f;
         private const float SlotChipHeight = 58f;
         private const int SlotCaptionFontSize = 13;
         private const int SlotValueFontSize = 20;

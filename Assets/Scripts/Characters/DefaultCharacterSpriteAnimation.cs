@@ -1,6 +1,7 @@
 using System;
 using System.Collections;
 using System.Collections.Generic;
+using Ring.Flow;
 using UnityEngine;
 
 namespace Ring.Characters
@@ -36,7 +37,10 @@ namespace Ring.Characters
         [SerializeField, Min(1f)] private float runFps = 12f;
         [Tooltip("匕首突刺借 Dodge 分镜：7 帧 18fps = 0.389s；命中帧 3 = 0.167s。")]
         [SerializeField, Min(1f)] private float attackFps = 18f;
-        [SerializeField, Min(1f)] private float jumpFps = 12f;
+        [Tooltip("跳跃分镜的滞空时长，必须等于 CombatBody.jumpDurationSeconds（0.45s）。"
+                 + "实际帧率按「帧数 / 滞空」换算：7 帧 / 0.45s ≈ 15.6fps。"
+                 + "以前写死 12fps（0.583s）会比分身晚落地 0.13s，落地后还蹲着不收图。")]
+        [SerializeField, Min(0.05f)] private float jumpAirtimeSeconds = 0.45f;
         [SerializeField, Min(1f)] private float dodgeFps = 18f;
 
         [Header("脚底对齐（像素）")]
@@ -70,6 +74,17 @@ namespace Ring.Characters
         private float runTimer;
         private int runIndex;
         private string activeAction = string.Empty;
+        private CombatBody body;
+
+        /// <summary>跳跃分镜的实际帧率：按「帧数 / 滞空」换算，改帧数或滞空时长都不必手调。</summary>
+        private float JumpFps
+        {
+            get
+            {
+                int count = jump != null ? jump.Length : 0;
+                return count > 0 ? count / Mathf.Max(0.05f, jumpAirtimeSeconds) : 12f;
+            }
+        }
 
         /// <summary>当前实际渲染器，供外部取 flipX / sortingOrder。</summary>
         public SpriteRenderer Renderer => targetRenderer;
@@ -155,7 +170,7 @@ namespace Ring.Characters
             return Play(dodge, impact, impactFrame, attackFps, "attack");
         }
 
-        /// <summary>空格起跳：7 帧 12fps ≈ 0.583s。</summary>
+        /// <summary>空格起跳：按滞空时长铺满 7 帧（0.45s ≈ 15.6fps），落地时立刻收图。</summary>
         public bool PlayJump()
         {
             if (actionRoutine != null && activeAction == "jump")
@@ -163,7 +178,7 @@ namespace Ring.Characters
                 return true;
             }
 
-            return Play(jump, null, int.MaxValue, jumpFps, "jump");
+            return Play(jump, null, int.MaxValue, JumpFps, "jump");
         }
 
         /// <summary>闪避：7 帧 18fps ≈ 0.389s。</summary>
@@ -231,7 +246,7 @@ namespace Ring.Characters
             pendingImpact = impact;
             impactFired = false;
             activeAction = kind;
-            actionRoutine = StartCoroutine(Sequence(frames, impactFrame, fps));
+            actionRoutine = StartCoroutine(Sequence(frames, impactFrame, fps, kind));
             return true;
         }
 
@@ -248,7 +263,7 @@ namespace Ring.Characters
             activeAction = string.Empty;
         }
 
-        private IEnumerator Sequence(Sprite[] frames, int impactFrame, float fps)
+        private IEnumerator Sequence(Sprite[] frames, int impactFrame, float fps, string kind)
         {
             float frameTime = 1f / Mathf.Max(1f, fps);
 
@@ -261,12 +276,30 @@ namespace Ring.Characters
                 }
 
                 yield return new WaitForSeconds(frameTime);
+
+                // 跳跃分镜以「真正落地」为准收图：动作加速（ActionSpeed）会压短滞空，
+                // 只按帧数播会拖到落地之后，表现为落地还在蹲、跑动晚一拍才接上。
+                if (kind == "jump" && i > 0 && BodyLanded())
+                {
+                    break;
+                }
             }
 
             FireImpact();
             actionRoutine = null;
             activeAction = string.Empty;
             ResumeLocomotion();
+        }
+
+        /// <summary>脚底是否已回到地面（跳跃分镜的收图条件）。</summary>
+        private bool BodyLanded()
+        {
+            if (body == null)
+            {
+                body = GetComponentInParent<CombatBody>();
+            }
+
+            return body != null && !body.IsAirborne;
         }
 
         private void FireImpact()
@@ -354,7 +387,7 @@ namespace Ring.Characters
             CheckClip("Idle", idleClip, idle, verbose, 1f);
             CheckClip("Run", runClip, run, verbose, runFps);
             CheckClip("Attack(Dodge)", attackClip, dodge, verbose, attackFps);
-            CheckClip("Jump", jumpClip, jump, verbose, jumpFps);
+            CheckClip("Jump", jumpClip, jump, verbose, JumpFps);
             CheckClip("Dodge", dodgeClip, dodge, verbose, dodgeFps);
 
             if (verbose && !ClipsBound)

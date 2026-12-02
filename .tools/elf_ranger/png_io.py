@@ -222,3 +222,61 @@ def scale_nearest(w, h, buf, factor):
             out[d:d + 4] = buf[s:s + 4]
             d += 4
     return nw, nh, out
+
+
+def scale_bilinear(w, h, buf, factor):
+    """双线性缩放，按 alpha 预乘采样，避免透明区的黑色把边缘压暗。"""
+    nw, nh = max(1, int(round(w * factor))), max(1, int(round(h * factor)))
+    out = bytearray(nw * nh * 4)
+    sx = w / float(nw)
+    sy = h / float(nh)
+    for y in range(nh):
+        fy = (y + 0.5) * sy - 0.5
+        y0 = int(fy)
+        if y0 < 0:
+            y0 = 0
+        y1 = min(h - 1, y0 + 1)
+        wy = fy - y0
+        if wy < 0:
+            wy = 0.0
+        for x in range(nw):
+            fx = (x + 0.5) * sx - 0.5
+            x0 = int(fx)
+            if x0 < 0:
+                x0 = 0
+            x1 = min(w - 1, x0 + 1)
+            wx = fx - x0
+            if wx < 0:
+                wx = 0.0
+
+            i00 = (y0 * w + x0) * 4
+            i10 = (y0 * w + x1) * 4
+            i01 = (y1 * w + x0) * 4
+            i11 = (y1 * w + x1) * 4
+
+            w00 = (1 - wx) * (1 - wy)
+            w10 = wx * (1 - wy)
+            w01 = (1 - wx) * wy
+            w11 = wx * wy
+
+            a = (buf[i00 + 3] * w00 + buf[i10 + 3] * w10
+                 + buf[i01 + 3] * w01 + buf[i11 + 3] * w11)
+            if a <= 0.05:
+                d = (y * nw + x) * 4
+                out[d] = out[d + 1] = out[d + 2] = out[d + 3] = 0
+                continue
+
+            r = (buf[i00] * buf[i00 + 3] * w00 + buf[i10] * buf[i10 + 3] * w10
+                 + buf[i01] * buf[i01 + 3] * w01 + buf[i11] * buf[i11 + 3] * w11) / a
+            g = (buf[i00 + 1] * buf[i00 + 3] * w00 + buf[i10 + 1] * buf[i10 + 3] * w10
+                 + buf[i01 + 1] * buf[i01 + 3] * w01 + buf[i11 + 1] * buf[i11 + 3] * w11) / a
+            b = (buf[i00 + 2] * buf[i00 + 3] * w00 + buf[i10 + 2] * buf[i10 + 3] * w10
+                 + buf[i01 + 2] * buf[i01 + 3] * w01 + buf[i11 + 2] * buf[i11 + 3] * w11) / a
+
+            d = (y * nw + x) * 4
+            out[d] = min(255, int(r + 0.5))
+            out[d + 1] = min(255, int(g + 0.5))
+            out[d + 2] = min(255, int(b + 0.5))
+            out[d + 3] = min(255, int(a + 0.5))
+    return nw, nh, out
+

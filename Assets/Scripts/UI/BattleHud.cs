@@ -1,4 +1,4 @@
-﻿using System.Collections.Generic;
+using System.Collections.Generic;
 using System.Globalization;
 using System.Text;
 using Ring.Abilities;
@@ -195,8 +195,10 @@ namespace Ring.UI
 
         [Header("布局：五个能力槽")]
         [SerializeField]
-        [Tooltip("补建槽格时的兜底宽度。手搭的槽格够 5 个时完全不看这里，新格子还会沿用相邻格子的实际尺寸。")]
-        private float traitSlotWidth = 112f;
+        [Tooltip("补建槽格时的兜底宽度。手搭的槽格够 5 个时完全不看这里，新格子还会沿用相邻格子的实际尺寸。\n"
+            + "默认 148：单行式最长的「特质 蒸汽机械师」在 17 号字下约 136 像素，112 的内宽（减去左右各 4）会溢出，"
+            + "被右边那格的底色盖住，看起来就像字缺了一截。5 格 ×148 + 4 ×8 间距 = 772，仍在 796 的槽位行（血条 817）以内。")]
+        private float traitSlotWidth = 148f;
 
         [SerializeField]
         [Tooltip("补建「单行式」槽格时的兜底高度（与手搭格子同风格）。")]
@@ -1275,7 +1277,10 @@ namespace Ring.UI
             Color color = badgeTextColor;
             string text;
 
-            if (bells == null || bells.Runtime == null || !bells.Runtime.TimerEnabled)
+            MatchState state = gameFlow != null ? gameFlow.State : MatchState.MainMenu;
+            bool countdownPhase = state == MatchState.Collect || state == MatchState.Elimination;
+
+            if (bells == null || bells.Runtime == null || !countdownPhase || !bells.Runtime.TimerRunning)
             {
                 text = "—";
             }

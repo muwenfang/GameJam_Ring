@@ -21,7 +21,8 @@ namespace Ring.Bells
                 return false;
             }
 
-            return CountRedistributableSkills(context.Registry.GetRedistributable()) > 0;
+            // 至少要有两个持牌者才能配对交换；只有 1 个可分配者时敲了也换不动。
+            return CountSkillHolders(context.Registry.GetRedistributable()) >= 2;
         }
 
         public override BellResult Execute(BellContext context)
@@ -126,12 +127,15 @@ namespace Ring.Bells
             return false;
         }
 
-        private static int CountRedistributableSkills(IReadOnlyList<IBellParticipant> targets)
+        private static int CountSkillHolders(IReadOnlyList<IBellParticipant> targets)
         {
             int count = 0;
             for (int i = 0; i < targets.Count; i++)
             {
-                count += targets[i].Skills.Count;
+                if (targets[i].Skills.Count > 0)
+                {
+                    count++;
+                }
             }
 
             return count;

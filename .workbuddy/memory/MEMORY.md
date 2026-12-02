@@ -5,6 +5,8 @@
 - 层级：`battleCanvas`/`MainMenu` 0、`HudCanvas` 90、`RingCanvas` 100、`TopCanvas` **1000 常驻置顶**。`TopCanvas` 永不隐藏、永不降级，新顶层界面挂在它下面。
 - **界面切换 = 单场景 + 整块 Canvas 显隐**；`HideMenu()` 要关整个主菜单 Canvas（漏项会残留全屏背景）。
 - **HUD 血条下方 = 固定 5 个技能槽**：顺序 `AbilitySlots.All`（特质→普攻→本我→自我→超我），每格显示该槽装的人设名，空槽灰色只留槽位名；数据源 `CharacterInstance.Loadout`；槽数不可配（`maxTraitSlots` 已删）。手搭可单行（1 个 Text）或两行（Caption + Label），不足 5 格由运行时补建。
+- **槽格宽度 148**：单行式最长文案「特质 蒸汽机械师」（17 号 ≈128px）需要内宽 ≥132，格子 112 会溢出并被邻格底色盖住（表现为「字缺一截」）。5×148+4×8=772 ≤ 行宽 796 / 血条 817。老场景用菜单「钟声/界面/加宽 HUD 技能槽格（场景）」按行宽反算（带 Undo）。
+- **Unity 常开着工程**（`Temp/UnityLockfile`）：改场景里的尺寸/引用一律走带 Undo 的编辑器菜单，不直接写 `SampleScene.unity`（存盘会覆盖）。
 - **槽格冷却**：`CooldownMask`（Image 铺满、Filled/Vertical/Bottom 负责变灰）+ `Cooldown`（Text 秒数），顺序「蒙版在秒数前、都在 Label 后」；缺件按 `buildCooldownIfMissing` 补建。**认槽位时必须排除 `Cooldown` 这个 Text**，否则单行式格子会被误判成两行式。分母缓存 `cooldownTotals`，普攻默认不参与（`cooldownIncludeBasicAttack`）。
 - **倒计时下方 = 「地图 · 机制」一行**：`MapInfo`（Text，字段 `mapInfo`），文案 `mapInfoFormat`（`{0} · {1}`）= `GameFlow.CurrentMap` 显示名 + `BattleMapInfo.MechanicShort`（极简版 ≤24 字；完整版 `MechanicSummary` 只给文档 / 日志 / `mapNameLabel`）。宽度压到中间空带 **230**（1920 下两侧技能槽框 28..845 / 1075..1892），超长折两行，不压虚线框；缺件按 `buildMapInfoIfMissing` 补建；**换图（位置钟声 / B8 死亡重分配）立即换字**（`MapChanged` → `RefreshHud`，另有 0.12s 轮询兜底）。
 - **遮挡排查**：地图 / 角色是世界空间 `SpriteRenderer`（order −20~−4）走 Main Camera；UI Canvas 全是 Overlay，永远画在相机之上。「开局后战场看不到」先找未隐藏的不透明全屏 Overlay Image。
@@ -23,6 +25,7 @@
 - **复制体 id = `BellClone.IdOf` = 1000 + 本体**，**不注册**进 `BellParticipantRegistry`（不计淘汰、不进池，死亡只报 `MatchSpawner.CloneDefeated`）；`ArenaPlanGenerator.Create` 必须传 `BellClone.IdOf` 作 `cloneIdSelector`，否则落单场 `SecondId = -1`，AI / 平A 找不到对手。复制体在 `EnsureClones` 生成且**早于 StagePlan**，`FindById` / `ApplyCellScale` / `RefreshLoadouts` 都要覆盖。
 - 「追踪」会让一次死亡连响两声位置钟声（死亡 + 追踪），按 `BellResult.Trigger` 区分，不是 bug。
 - 规则②「集齐不被钟声随机分配」由 B13 实现（特质 / 技能钟声都只从 `GetRedistributable` 配对）；击杀夺取与替换不受 B13 限制。
+- 交换触发源（12-02 修订）：击杀（B3 位置钟声）或 30s 倒计时归零，**收集阶段与淘汰赛都计时**；`BellRuntime.RingNextTimerBell` 归零时从随机起点挑第一个可执行的钟声（位置兜底），每响一次 `ResetTimer` 归零计时。`TimerRunning` 在名册 <2 人时为 false，HUD 显示「—」而不是 0；倒计时数字由 `BattleHud.RefreshDynamic` 每帧读 `SecondsUntilNextBell`。
 
 ## 人设与人数
 - 5 人设 `PersonaId` 0..4（剑客 / 蒸汽机械师 / 斯巴达 / 精灵游侠 / 钟表师）；**力士已整体移除**（技能、资源、`Character_Strongman.asset`、`Docs/13` 全删），`AbilityCatalog.TotalCount = 25`。
@@ -45,13 +48,17 @@
 - AI 不弹面板，`PickAutomaticChoice()` 随机选；淘汰制 B11 未并入面板（要并入改 `OfferEliminationReward`）。
 
 ## 形象皮肤（12-02）
-- 形象 ≠ 人设：`VisualSkin { Default, Swordsman, SteamMechanic, Spartan, Ranger }`（`Assets/Scripts/Characters/VisualSkin.cs`）。未集齐完整人设 → **Default**（`Resources/DefaultCharacter` 忍者剪影，只有待机/移动/跳跃/闪避）；钟表师无美术也落 Default；集齐 → 本命；施放别人设技能 → 临时切形（`BeginSkillVisual`）。
+- 形象 ≠ 人设：`VisualSkin { Default, Swordsman, SteamMechanic, Spartan, Ranger, Clockmaker }`（`Assets/Scripts/Characters/VisualSkin.cs`）。**形象集齐 = 五格（特质/普攻/本我/自我/超我）全同人设**（`CharacterInstance.HasCompletePersonaVisual`，五个人设都有美术）；未集齐 → **Default**（`Resources/DefaultCharacter` 忍者剪影，只有待机/移动/跳跃/闪避）；集齐 → 本命；施放任何技能（含普攻）→ 临时切形（`BeginSkillVisual`）。玩法集齐（B13/B14、HUD 金字）仍是四格（特质+三个技能），两者刻意分开。
 - `CharacterInstance.VisualPersona` 只作展示用途，**判形象一律用 `VisualSkin`**（`RefreshVisualAnimation` 吃的是它）。
-- **平A 也切形**（12-02 收口）：默认形象没有攻击帧，剑士平A 也会临时切成剑客；`BeginSkillVisual` 无 `keepDefaultSkin` 例外。只有钟表师这类无美术人设的技能，才留在默认形象上用匕首突进分镜兜底。
+- **平A 也切形**（12-02 收口）：默认形象没有攻击帧，剑士平A 也会临时切成剑客；`BeginSkillVisual` 无 `keepDefaultSkin` 例外。五个人设现在都有美术，不再有「无美术人设用匕首突进兜底」的分支。
 - 蒸汽机械师 8 组（无 Run，`SteamMechanic_Run` 借 Dodge 4 帧）；开火帧 2=0.20s、喷射帧 3=0.30s，与技能表前摇对齐。
+- **钟表师**（`Docs/26`）9 组：`Attack` 8 / `Attack2` **6**（源条带 1920 宽画了 6 个人，不是 3）/ `Attack3` 8 / `Id` 8 / `Jump` 10 / `Dodge` 8 / `Run` 4 / `Idle` 8（= Attack 拷贝，只用帧00）/ `Superego` 7。帧 640×1024、PPU 640、脚底 `y=1023`、**脚底质心 `x=320`（画布中心）**，组件常量 `feetOffsetPixels = 512`。平A 三段命中帧都取 2（0.2s）；催龄/慢摆的结算落在播完（0.4s）。
+- **地面特效的 sortingOrder 必须 < AI 角色**：玩家 10 / AI 5 / `SkillGroundRing` 4。钟表师慢摆领域 8 层原来写 `1+i`(1..7)，后三层会盖住 AI 身体，改成 `1+i/2`(1..4)。
 - **`Resources.LoadAll` 会递归**：`Resources/SteamMechanic` 下 `Id/`、`Superego/` 两批旧图与前缀同名 → 新组件一律按显式路径 `Resources.Load<Sprite>("SteamMechanic/SteamMechanic_Idle_00")`。
 - **素材接触表用 `.tools/steam_mech/preview_all.py`**（一次出 `preview.png` + `preview_default.png`）。列数必须按「该 bundle 最大帧数」定，按固定列数硬塞会把超出的帧写到画布外、看起来像重叠乱码。
 - **白底稿的「亮白」不一定是没抠干净**：`build_frames.py` 对贴背景一圈做颜色反解 `C=(P-(1-a)·255)/a`，蒸汽原画本来就是白的，反解会忠实还原。要压暗在反解**之后**再加一道染色，别回头改洪水填充阈值。
+- **序列帧缩放必须「组内固定比例」**：按帧 00 站姿高算出比例后全组共用。逐帧自适应会让「跳起收腿」的矮帧被放大成气球。放大 ≥2 倍时必须预乘 alpha 双线性（最近邻出锯齿）。
+- **锚点选脚底质心，不选整体包围盒**：手臂前伸会让包围盒中心偏移，人物会横移。但原画若逐帧画在不同位置（钟表师 Jump 漂 0.12 格），任何锚点都消不掉——选脚底对齐，脚滑比整个人晃自然。
 
 ## 文档
 - 一般文字说明 → docx；代码相关说明 → `Docs/*.md`。
@@ -61,6 +68,8 @@
 - 校验：`dotnet build .check/check.csproj --no-restore -v q --nologo`（含 `Assets/Editor`；**必须 `--no-restore`**，本机 Git Bash 缺 `APPDATA`/`PROGRAMDATA` 会报 NETSDK1060 `path1`）。belltest 同样编译后直接跑 `dotnet .check/belltest/bin/Debug/net10.0/belltest.dll`（`dotnet run` 会失败）。改纯 C# 数据表（如 `BattleMapInfo`）后必须跑一次 belltest。
 - heredoc 里正则不可靠（`\s` 被吞，模式退化），扫描脚本写成 `.tools/*.py`；解析 `SampleScene.unity` 用纯字符串 split + 逐行状态机。
 - **禁止 `git rm` 配通配符删资产**：`*` 会跨 `/`，`Assets/Resources/Spartan/*.png` 会匹配 Resources 下所有 PNG。用完整路径逐个删或 `os.remove`；误删恢复 `git reset HEAD -- Assets Docs` 再对 ` D` 文件分批 `checkout`（未跟踪文件必须提前备份）。
-- 序列帧可能来自不同批次（PPU / pivot / 画布不同）：`ApplyFrame` 按每套素材自己的 PPU 换算脚底偏移，别写死常量。镜像写 `transform.localScale.x` 符号，**不要写 `SpriteRenderer.flipX`**（`CombatBody` 缓存 `facingSign`，两次写入会互相覆盖）。
+- 序列帧可能来自不同批次（PPU / pivot / 画布不同）：`ApplyFrame` 按每套素材自己的 PPU 换算脚底偏移，别写死常量。
+- **朝向翻转的实际口径（12-02 核对）**：`CombatBody.UpdateFacing` 写的是 `SpriteRenderer.flipX = sign < 0`（不是 localScale 符号）。所以动画组件的 `ApplyFrame` 只设 `localScale` 的**绝对值** + `localPosition`，不碰 `flipX` —— 两者作用在不同对象上，不会互相覆盖。唯一额外写符号的是剑客闪避（`SwordsmanSpriteAnimation` 用 `scale * sign` 做翻滚方向镜像），它同时承受 flipX，属既有遗留，改前先验证。
+- 源素材可能在 OneDrive 重定向的桌面：`C:\Users\Muwen\OneDrive\Desktop\...`，`C:\Users\Muwen\Desktop` 是空的。找「桌面上的素材」要去 OneDrive 那份。
 - 动画打断语义：连续攻击打断上一段 → `FireImpact()` 补发；闪避 / 主动取消 → 作废不补发。
 - 切图前先确认源图是否已有 alpha：`to_rgba` 只适合白底不透明源图；直通 alpha 源图沿用原 alpha 并外扩 RGB 1~2 轮。本机无图像库（无 Pillow / cv2 / numpy），走 `.tools/elf_ranger/png_io.py`（纯标准库）。

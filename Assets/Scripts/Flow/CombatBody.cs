@@ -250,6 +250,7 @@ namespace Ring.Flow
             if (locked)
             {
                 moveInput = Vec2.Zero;
+                SyncVisualMoving();
             }
         }
 
@@ -272,6 +273,29 @@ namespace Ring.Flow
             {
                 SetFacing(moveInput);
             }
+
+            // 跑动分镜的驱动点放在这里，而不是 PlayerMotor：
+            // 玩家与 AI 都走 SetMoveInput，AI 不会经过玩家适配层。
+            SyncVisualMoving();
+        }
+
+        /// <summary>
+        /// 把「是否真的在移动」推给当前形象的序列帧组件。
+        /// 判定口径与 PlayerMotor 一致（有输入 + 不在闪避 + 未被禁足），
+        /// 先用廉价条件短路，站立时不会去算 Derived。
+        /// </summary>
+        private void SyncVisualMoving()
+        {
+            if (instance == null)
+            {
+                return;
+            }
+
+            bool moving = moveInput.SqrMagnitude > CombatMath.Epsilon
+                          && !IsDodging
+                          && !instance.Combat.Immobile
+                          && !instance.Derived.Immobile;
+            instance.NotifyVisualMoving(moving);
         }
 
         public void SetFacing(Vec2 direction)
@@ -447,6 +471,8 @@ namespace Ring.Flow
             airborne = true;
             launched = false;
             launchVelocity = Vec2.Zero;
+            // 跳跃分镜也在这里推给形象：AI 的 Jump 动作只调用本方法，不经过 PlayerMotor。
+            instance.NotifyVisualJump();
             if (logActions)
             {
                 Debug.Log("[" + instance.DisplayName + "] 跳跃 " + height + " 格", this);

@@ -32,10 +32,6 @@ namespace Ring.Flow
         [Tooltip("是否把施放与命中结果打印到 Console。")]
         private bool logCasts = true;
 
-        [SerializeField]
-        [Tooltip("施放超我时记录鼠标选点格，供 HUD / 地形技能读取。")]
-        private bool logAimPointForSuperego = true;
-
         /// <summary>
         /// 无动画增益技能的光圈调色板。由 MatchSpawner 注入同一份实例，
         /// 因此运行中在 Inspector 改 MatchSpawner 的颜色会立刻作用到所有角色。
@@ -48,9 +44,6 @@ namespace Ring.Flow
             skillRingColors = palette;
         }
 
-        public GridCoord LastAimCell { get; private set; }
-        public bool HasLastAimCell { get; private set; }
-
         /// <summary>
         /// 一格对应的世界单位。地图按 25×12 铺满视口时由落位层写入（约 0.83）；
         /// 射程、命中形状、弹道距离都吃这个值，必须和 CombatBody 保持一致。
@@ -61,11 +54,12 @@ namespace Ring.Flow
         }
 
         // ---- AI 瞄准覆盖 ----
-        // 全局 GameInput 只有一个鼠标点。AI 施法时绝不能吃它，否则会朝玩家鼠标放技能。
+        // 玩家施法的方向来自角色朝向（不读鼠标）；AI 没有玩家那套 A/D 朝向，
+        // 因此由大脑显式指定一个左右方向。
         private bool hasAiAim;
         private float aiAimSign = 1f;
 
-        /// <summary>AI 专用：把瞄准方向锁成左右单位向量，绕开 GameInput 的鼠标点。</summary>
+        /// <summary>AI 专用：把技能方向锁成左右单位向量（玩家方向来自角色朝向）。</summary>
         public void SetAiAim(float sign)
         {
             hasAiAim = true;
@@ -655,11 +649,6 @@ namespace Ring.Flow
                 spartan.PlayThrust(null);
             }
 
-            if (slot == AbilitySlot.Superego)
-            {
-                RecordAimPoint();
-            }
-
             Vec2 aim = GetAimDirection();
             CombatEvents.RaiseSkillCast(new SkillCastEvent(instance.Id, slot, definition.ToDisplayName(), aim, HasAim()));
             if (logCasts)
@@ -773,13 +762,13 @@ namespace Ring.Flow
 
             if (slot == AbilitySlot.Id && definition.DashCells > 0f)
             {
-                // 冲刺方向在按下瞬间锁定，前摇期间鼠标/走位都不能改道。
+                // 冲刺方向在按下瞬间按角色朝向锁定，前摇期间走位也不能改道。
                 Vec2 dashDirection = GetAimDirection();
                 StartCoroutine(ExecuteDashRoutine(definition, activation, serial, dashDirection));
                 return;
             }
 
-            // 游侠「缚地荆棘」：鼠标选点生成地形，本身不造成伤害，
+            // 游侠「缚地荆棘」：沿角色朝向前方生成地形，本身不造成伤害，
             // 由 ElfRangerBrambleZone 负责长出 / 保持 / 消散与「离开即缠绕」。
             if (definition.Shape == AbilityShape.Ground)
             {
@@ -830,7 +819,7 @@ namespace Ring.Flow
                 return;
             }
 
-            // 朝向在「按下瞬间」锁定：结算要等前摇结束，届时鼠标可能已经移开了。
+            // 朝向在「按下瞬间」锁定：结算要等前摇结束，届时走位可能已经改了朝向。
             Vec2 aimedDirection = GetAimDirection();
             System.Action resolve = GuardEffect(serial, () => ResolveShape(definition, aimedDirection,
                 definition.Damage, DamageTags.Skill,
@@ -1078,25 +1067,13 @@ namespace Ring.Flow
         }
 
         /// <summary>
-        /// 鼠标落点，并夹在 <paramref name="maxDistanceCells"/> 格内；没有有效瞄准时退回正前方。
+        /// 技能落点：从角色出发，沿当前朝向前伸 <paramref name="maxDistanceCells"/> 格。
+        /// 不再读取鼠标位置 —— 施放技能的方向与落点都由角色朝向决定。
         /// </summary>
         private Vec2 GetAimWorldPoint(float maxDistanceCells)
         {
-            Vec2 origin = ToVec2(transform.position);
             float max = Mathf.Max(0.5f, maxDistanceCells) * unitsPerCell;
-
-            GameInput input = GameInput.Instance;
-            if (input != null && input.HasValidAim)
-            {
-                Vec2 point = ToVec2(input.AimWorldPoint);
-                Vec2 offset = point - origin;
-                if (offset.SqrMagnitude > 0.001f)
-                {
-                    return offset.Magnitude > max ? origin + offset.Normalized * max : point;
-                }
-            }
-
-            return origin + GetAimDirection() * max;
+            return ToVec2(transform.position) + GetAimDirection() * max;
         }
 
         private void HandleProjectileHit(ProjectileState projectile, CombatTargetInfo target, Vec2 point, float damage)
@@ -1857,78 +1834,41 @@ namespace Ring.Flow
             return best;
         }
 
+        /// <summary>
+        /// 技能方向：一律由角色当前朝向决定（A/D 决定的左右），**不读取鼠标位置**。
+        /// 鼠标/按键只负责「通知释放」，点在另一侧也不会让施法者转身或改道。
+        /// AI 施法时用 <see cref="aiAimSign"/> 指定左右。
+        /// </summary>
         private Vec2 GetAimDirection()
         {
-            Vec2 origin = ToVec2(transform.position);
-            Vec2 direction = body != null ? body.FacingVector : Vec2.Right;
-
-            GameInput input = GameInput.Instance;
-            if (hasAiAim)
+            if (!hasAiAim)
             {
-                direction = new Vec2(aiAimSign, 0f);
-            }
-            else if (input != null && input.HasValidAim)
-            {
-                Vec2 aim = ToVec2(input.AimWorldPoint) - origin;
-                if (aim.SqrMagnitude > 0.001f)
-                {
-                    direction = aim.Normalized;
-                }
+                return GetFacingDirection();
             }
 
-            // 横版地面锁定（CombatBody.lockToGround）下角色只有左右两个朝向：
-            // 鼠标是投到 z=0 世界平面上的，角色站在地面线（比平面低 3~4 个单位）时，
-            // 这个方向天然带一大截竖直分量 —— 不压平的话技能会朝斜上方判定、
-            // 技能弹道也会「往斜上方飘」。这里按鼠标在左/右决定正负，Y 强制清零。
-            if (body != null && body.IsGroundLocked)
-            {
-                direction = new Vec2(direction.X >= 0f ? 1f : -1f, 0f);
-            }
-
-            // 输入瞄准、命中判定与精灵水平翻转统一使用同一个方向。
+            Vec2 direction = new Vec2(aiAimSign >= 0f ? 1f : -1f, 0f);
             body?.SetFacing(direction);
             return direction;
         }
 
         /// <summary>
-        /// 角色当前朝向（横版地面锁定下压成左右单位向量）。
-        /// 平A 只用它：点击是「通知释放攻击」，不参与左右朝向的决定。
+        /// 角色当前朝向，统一压成左右单位向量（横版只有左右两个朝向：
+        /// 素材靠 SpriteRenderer.flipX 翻转，朝上/朝下没有对应姿势）。
+        /// 平A 与技能都只用它：鼠标/按键是「通知释放」，不参与左右朝向的决定。
         /// </summary>
         private Vec2 GetFacingDirection()
         {
             Vec2 direction = body != null ? body.FacingVector : Vec2.Right;
-            if (body != null && body.IsGroundLocked)
-            {
-                direction = new Vec2(direction.X >= 0f ? 1f : -1f, 0f);
-            }
-
-            return direction;
+            return new Vec2(direction.X >= 0f ? 1f : -1f, 0f);
         }
 
+        /// <summary>
+        /// 施法事件里的「是否带明确选点」标记。技能方向已改为角色朝向，玩家施法不读鼠标；
+        /// 只有 AI 会带一个由 <see cref="aiAimSign"/> 指定的方向，因此这里只反映 AI 施法。
+        /// </summary>
         private bool HasAim()
         {
-            if (hasAiAim)
-            {
-                return true;
-            }
-
-            GameInput input = GameInput.Instance;
-            return input != null && input.HasValidAim;
-        }
-
-        private void RecordAimPoint()
-        {
-            if (!logAimPointForSuperego || hasAiAim)
-            {
-                return;
-            }
-
-            GameInput input = GameInput.Instance;
-            if (input != null && input.HasValidAim)
-            {
-                LastAimCell = input.AimCell;
-                HasLastAimCell = true;
-            }
+            return hasAiAim;
         }
 
         private void SyncProjectileViews()

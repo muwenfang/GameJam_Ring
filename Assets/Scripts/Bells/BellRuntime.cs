@@ -61,13 +61,28 @@ namespace Ring.Bells
         {
             get
             {
-                if (!TimerEnabled || Phase == BellPhase.Elimination)
+                if (!TimerRunning)
                 {
                     return 0f;
                 }
 
                 float remain = Rules.IntervalSeconds - elapsedSeconds;
                 return remain < 0f ? 0f : remain;
+            }
+        }
+
+        /// <summary>
+        /// 倒计时是否应该在走、UI 是否该显示秒数。
+        /// 名册不足 2 人（主菜单 / 结算后 / 只剩最后一人）时不计时，避免空敲钟。
+        /// </summary>
+        public bool TimerRunning
+        {
+            get
+            {
+                return TimerEnabled
+                    && Rules.IntervalSeconds > 0f
+                    && Registry != null
+                    && Registry.InPlayCount >= 2;
             }
         }
 
@@ -102,12 +117,12 @@ namespace Ring.Bells
         }
 
         /// <summary>
-        /// 每帧推进计时。B4：无人集齐人设时每隔固定时间触发一次，种类随机；
-        /// 淘汰制下不再定时敲钟（该阶段只由死亡触发）。
+        /// 每帧推进计时。B4：每隔固定时间触发一次，种类随机；
+        /// 收集阶段与淘汰赛都计时（12-02 修订：击杀或倒计时归零都会触发交换）。
         /// </summary>
         public void Update(float deltaSeconds)
         {
-            if (!TimerEnabled || Phase != BellPhase.Normal || deltaSeconds <= 0f || suppressTimer)
+            if (!TimerRunning || deltaSeconds <= 0f || suppressTimer)
             {
                 return;
             }
@@ -116,7 +131,7 @@ namespace Ring.Bells
             if (elapsedSeconds >= Rules.IntervalSeconds)
             {
                 elapsedSeconds = 0f;
-                RingRandomKind(BellTrigger.Timer);
+                RingNextTimerBell();
             }
         }
 
@@ -188,6 +203,40 @@ namespace Ring.Bells
             var kinds = new[] { BellKind.Trait, BellKind.Skill, BellKind.Position };
             BellKind kind = kinds[Random.NextInt(0, 3)];
             return Ring(kind, trigger);
+        }
+
+        /// <summary>
+        /// 倒计时归零时使用：从随机起点挑一种「当前确实能执行」的钟声。
+        /// 避免抽到条件不满足的种类（例如可交换人数不足）导致倒计时归零却没有交换。
+        /// </summary>
+        public BellResult RingNextTimerBell()
+        {
+            var kinds = new[] { BellKind.Trait, BellKind.Skill, BellKind.Position };
+            int start = Random.NextInt(0, kinds.Length);
+            for (int i = 0; i < kinds.Length; i++)
+            {
+                BellKind kind = kinds[(start + i) % kinds.Length];
+                if (CanRing(kind, BellTrigger.Timer))
+                {
+                    return Ring(kind, BellTrigger.Timer);
+                }
+            }
+
+            // 三种都不可执行时仍敲一次，保留「未执行」的结果供 UI / 日志解释。
+            return RingRandomKind(BellTrigger.Timer);
+        }
+
+        private bool CanRing(BellKind kind, BellTrigger trigger)
+        {
+            IBellEffect effect = GetEffect(kind);
+            if (effect == null)
+            {
+                return false;
+            }
+
+            var context = new BellContext(
+                kind, trigger, Phase, SequenceNumber + 1, Registry, Random, Tracking, Pool, Rules, PlayerId);
+            return effect.CanExecute(context);
         }
 
         /// <summary>

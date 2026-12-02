@@ -22,11 +22,17 @@ namespace Ring.Characters
         [SerializeField, Min(1f)] private float runFps = 12f;
         [SerializeField, Min(1f)] private float attackFps = 10f;
         [SerializeField, Min(1f)] private float idFps = 20f;
+        [SerializeField, Min(1f)] private float superegoFps = 17.5f;
         [SerializeField, Min(1f)] private float dodgeFps = 32f;
 
         private Sprite[][] idleFrames;
         private Sprite[][] runFrames;
+        private Sprite[] attackFrames;
+        private Sprite[] attack2Frames;
+        private Sprite[] attack3Frames;
         private Sprite[] idFrames;
+        private Sprite[] egoFrames;
+        private Sprite[] superegoFrames;
         private Sprite[] jumpFrames;
         private Sprite[] dodgeFrames;
         private Coroutine actionRoutine;
@@ -47,8 +53,14 @@ namespace Ring.Characters
             if (targetRenderer == null) targetRenderer = GetComponent<SpriteRenderer>();
             if (targetRenderer == null) targetRenderer = GetComponentInChildren<SpriteRenderer>();
             idleFrames = new[] { Load("Idle", 8) };
-            runFrames = new[] { Load("Run", 8) };
+            runFrames = new[] { Load("Run", 4) };
+            attackFrames = Load("Attack", 8);
+            attack2Frames = Load("Attack2", 6);
+            attack3Frames = Load("Attack3", 8);
             idFrames = Load("Id", 8);
+            // 回溯（自我）没有独立条带，沿用二段平A 的抬手动作 + 表盘特效。
+            egoFrames = attack2Frames;
+            superegoFrames = Load("Superego", 7);
             jumpFrames = Load("Jump", 10);
             dodgeFrames = Load("Dodge", 8);
             ApplyIdle();
@@ -77,29 +89,33 @@ namespace Ring.Characters
             if (actionRoutine == null) ApplyIdle();
         }
 
-        /// <summary>三段平A依次播放；前两段沿用平A一段帧，第三段使用专属重击条带。</summary>
+        /// <summary>
+        /// 三段平A依次播放：一段 8 帧、二段 6 帧、三段 8 帧，命中帧都落在 0.2s（技能表前摇）。
+        /// 帧数组在 Awake 预加载，不从每次攻击里重新 Resources.Load。
+        /// </summary>
         public bool PlayAttack(Action impact)
         {
             attackCombo = (attackCombo + 1) % 3;
-            string group = attackCombo == 2 ? "Attack3" : attackCombo == 1 ? "Attack2" : "Attack";
-            int count = attackCombo == 2 ? 8 : attackCombo == 1 ? 3 : 8;
-            Sprite[] frames = Load(group, count);
+            Sprite[] frames = attackCombo == 2 ? attack3Frames : attackCombo == 1 ? attack2Frames : attackFrames;
             return Play(frames, 2, attackFps, "attack", impact);
         }
 
         public bool PlayId(Action impact) => Play(idFrames, 8, idFps, "id", impact);
+
         public bool PlayEgo()
         {
             ShowEgoClock(1.15f);
-            return Play(Load("Attack2", 3), 0, 12f, "ego", null);
+            return Play(egoFrames, 0, 12f, "ego", null);
         }
 
         /// <summary>「逆时」抵消致死一击时复用回溯表盘特效。</summary>
         public void PlayLethalRewindFx() => ShowEgoClock(0.85f);
 
+        /// <summary>超我「慢摆」：7 帧 @17.5fps ≈ 0.4s，与技能表前摇一致，结算落在播完时。</summary>
         public bool PlaySuperego(Action impact)
         {
-            return Play(Load("Attack3", 8), 8, 20f, "superego", impact);
+            return Play(superegoFrames, superegoFrames != null ? superegoFrames.Length : 0,
+                superegoFps, "superego", impact);
         }
 
         public bool PlayJump() => Play(jumpFrames, int.MaxValue, 20f, "jump", null);
@@ -160,8 +176,14 @@ namespace Ring.Characters
             GameObject field = new GameObject("钟表师_慢摆领域");
             // Visual 节点会抬到脚底之上做锚点补偿；领域需要以角色根节点的地面坐标为中心。
             field.transform.position = transform.parent != null ? transform.parent.position : transform.position;
-            string[] names = { "Field_L0_底_漫过", "Field_L1_环_刻度", "Field_L2_扫_彗尾", "Field_L2b_秒跳", "Field_L2c_余波弧", "Field_L3_尘_悬停", "Field_L4_边_断续" };
+            string[] names =
+            {
+                "Field_L0_底_漫过", "Field_L1_环_刻度", "Field_L2_扫_彗尾", "Field_L2b_秒跳",
+                "Field_L2c_余波弧", "Field_L3_尘_悬停", "Field_L4_边_断续", "Field_L5_闪_展开环",
+            };
+            const int expandIndex = 7;
             var renderers = new List<SpriteRenderer>(names.Length);
+            var baseScale = new List<float>(names.Length);
             float diameter = Mathf.Max(0.1f, radius * 2f);
             for (int i = 0; i < names.Length; i++)
             {
@@ -169,12 +191,15 @@ namespace Ring.Characters
                 if (sprite == null) continue;
                 var child = new GameObject(names[i]);
                 child.transform.SetParent(field.transform, false);
-                child.transform.localScale = Vector3.one * (diameter / Mathf.Max(0.01f, sprite.bounds.size.x));
+                float s = diameter / Mathf.Max(0.01f, sprite.bounds.size.x);
+                child.transform.localScale = Vector3.one * s;
                 var sr = child.AddComponent<SpriteRenderer>();
                 sr.sprite = sprite;
-                sr.sortingOrder = 1 + i;
+                // 玩家 10 / AI 5，领域属于地面特效：压到 1..4，任何角色都不会被它盖住。
+                sr.sortingOrder = 1 + i / 2;
                 sr.color = new Color(1f, 1f, 1f, 0f);
                 renderers.Add(sr);
+                baseScale.Add(s);
             }
 
             float elapsed = 0f;
@@ -187,8 +212,18 @@ namespace Ring.Characters
                 {
                     var sr = renderers[i];
                     if (sr == null) continue;
+                    float layerAlpha = alpha * (i == 0 ? 0.42f : 0.78f);
+                    // 展开环：开场 0.5s 由内向外推一次并淡出，之后不再出现。
+                    if (i == expandIndex)
+                    {
+                        float t = Mathf.Clamp01(elapsed / 0.5f);
+                        layerAlpha = (1f - t) * 0.85f;
+                        float grow = Mathf.Lerp(0.55f, 1.18f, t);
+                        float s = baseScale[i];
+                        sr.transform.localScale = new Vector3(s * grow, s * grow, 1f);
+                    }
                     Color color = sr.color;
-                    color.a = alpha * (i == 0 ? 0.42f : 0.78f);
+                    color.a = layerAlpha;
                     sr.color = color;
                     if (i == 2 || i == 5) sr.transform.Rotate(0f, 0f, (i == 2 ? -90f : 8f) * Time.deltaTime);
                 }

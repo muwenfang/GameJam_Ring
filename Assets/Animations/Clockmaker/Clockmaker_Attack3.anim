@@ -71,7 +71,7 @@ AnimationClip:
     m_AdditiveReferencePoseClip: {fileID: 0}
     m_AdditiveReferencePoseTime: 0
     m_StartTime: 0
-    m_StopTime: 0.8000000
+    m_StopTime: 0.8
     m_OrientationOffsetY: 0
     m_Level: 0
     m_CycleOffset: 0
@@ -87,6 +87,11 @@ AnimationClip:
     m_HeightFromFeet: 0
     m_Mirror: 0
   m_EditorCurves: []
-  m_EulerCurves: []
-  m_HasGenericRootTransform: 0
-  m_HasMotionFloatCurves: 0
+  m_EditorPositionCurves: []
+  m_EditorRotationCurves: []
+  m_EditorScaleCurves: []
+  m_EditorFloatCurves: []
+  m_EditorObjectReferenceCurves: []
+  m_EventHash: 0
+  m_EditorAssetBundleName: 
+  m_EditorAssetBundleVariant: 
