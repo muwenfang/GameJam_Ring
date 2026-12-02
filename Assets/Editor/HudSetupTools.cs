@@ -80,6 +80,112 @@ namespace Ring.EditorTools
             Debug.Log("[HUD] 已删除场景里的战斗 HUD。运行时仍会自动兜底搭一套默认布局。");
         }
 
+        [MenuItem("钟声/界面/补建 HUD 地图说明（场景）", false, 43)]
+        private static void CreateMapInfoInScene()
+        {
+            BattleHud hud = Object.FindObjectOfType<BattleHud>(true);
+            if (hud == null)
+            {
+                Debug.LogWarning("[HUD] 场景里没有 BattleHud，先用「钟声 / 界面 / 生成战斗 HUD（场景）」。");
+                return;
+            }
+
+            var so = new SerializedObject(hud);
+            SerializedProperty property = so.FindProperty("mapInfo");
+            if (property != null && property.objectReferenceValue != null)
+            {
+                Selection.activeObject = property.objectReferenceValue;
+                Debug.Log("[HUD] mapInfo 已经指定：" + property.objectReferenceValue.name + "，没有重复创建。", hud);
+                return;
+            }
+
+            Transform parent = ResolveCenterParent(hud, so);
+            if (parent == null)
+            {
+                Debug.LogWarning("[HUD] 找不到倒计时所在的 Center 节点，无法定位地图说明。", hud);
+                return;
+            }
+
+            if (parent.Find("MapInfo") != null)
+            {
+                Debug.LogWarning("[HUD] " + parent.name + " 下已经有 MapInfo，直接拖进 mapInfo 字段即可。", hud);
+                return;
+            }
+
+            var go = new GameObject("MapInfo", typeof(RectTransform), typeof(Text));
+            Undo.RegisterCreatedObjectUndo(go, "补建 HUD 地图说明");
+            Undo.SetTransformParent(go.transform, parent, "补建 HUD 地图说明");
+
+            var rect = (RectTransform)go.transform;
+            rect.anchorMin = new Vector2(0.5f, 1f);
+            rect.anchorMax = new Vector2(0.5f, 1f);
+            rect.pivot = new Vector2(0.5f, 1f);
+            rect.sizeDelta = new Vector2(230f, 44f);
+            rect.anchoredPosition = new Vector2(0f, MapInfoTop(so, parent));
+
+            var text = go.GetComponent<Text>();
+            text.font = UiBuilder.GetFont();
+            text.fontSize = 15;
+            text.color = new Color(0.86f, 0.91f, 0.98f, 0.92f);
+            text.alignment = TextAnchor.UpperCenter;
+            text.horizontalOverflow = HorizontalWrapMode.Wrap;
+            text.verticalOverflow = VerticalWrapMode.Overflow;
+            text.raycastTarget = false;
+            text.text = "地图 · 机制";
+
+            var outline = go.AddComponent<Outline>();
+            outline.effectColor = new Color(0f, 0f, 0f, 0.85f);
+            outline.effectDistance = new Vector2(1.5f, -1.5f);
+
+            if (property != null)
+            {
+                property.objectReferenceValue = text;
+                so.ApplyModifiedPropertiesWithoutUndo();
+            }
+
+            EditorSceneManager.MarkSceneDirty(go.scene);
+            Selection.activeGameObject = go;
+            Debug.Log("[HUD] 已在 " + parent.name + " 下补建 MapInfo，运行时按当前区域填「地图 · 机制」，换图自动换字。", hud);
+        }
+
+        /// <summary>倒计时那一层：优先用 bellBadge 的父节点，其次按名字找 Center。</summary>
+        private static Transform ResolveCenterParent(BattleHud hud, SerializedObject so)
+        {
+            SerializedProperty badge = so.FindProperty("bellBadge");
+            var badgeImage = badge != null ? badge.objectReferenceValue as Image : null;
+            if (badgeImage != null && badgeImage.transform.parent != null)
+            {
+                return badgeImage.transform.parent;
+            }
+
+            Transform found = hud.transform.Find("Center");
+            return found != null ? found : hud.transform;
+        }
+
+        /// <summary>纵向位置：有回合行就贴它下面，没有就贴底牌下沿（与 BattleHud.MapInfoTop 同口径）。</summary>
+        private static float MapInfoTop(SerializedObject so, Transform parent)
+        {
+            const float gap = 4f;
+
+            SerializedProperty round = so.FindProperty("roundValue");
+            var roundText = round != null ? round.objectReferenceValue as Text : null;
+            RectTransform roundRect = roundText != null ? roundText.rectTransform : null;
+            if (roundRect != null && roundRect.parent == parent)
+            {
+                return roundRect.anchoredPosition.y - roundRect.sizeDelta.y - gap;
+            }
+
+            SerializedProperty badge = so.FindProperty("bellBadge");
+            var badgeImage = badge != null ? badge.objectReferenceValue as Image : null;
+            RectTransform badgeRect = badgeImage != null ? badgeImage.rectTransform : null;
+            if (badgeRect != null && badgeRect.parent == parent)
+            {
+                return badgeRect.anchoredPosition.y - badgeRect.sizeDelta.y - gap;
+            }
+
+            return -(112f + gap);
+        }
+
         [MenuItem("钟声/界面/校验 HUD 接线", false, 42)]
         private static void ValidateHud()
         {
@@ -109,6 +215,8 @@ namespace Ring.EditorTools
             CheckSlotRow(so, "playerTraitRow", "玩家", tooFewSlots);
             CheckSlotRow(so, "opponentTraitRow", "对手", tooFewSlots);
 
+            CheckMapInfo(so);
+
             if (missing.Count == 0 && tooFewSlots.Count == 0)
             {
                 Debug.Log("[HUD] 接线完整：玩家/对手血条、五个技能槽、倒计时与回合数都已指定。", hud);
@@ -129,6 +237,29 @@ namespace Ring.EditorTools
                     + "。运行时会把缺的格子补出来（沿用第 1 格的尺寸），但编辑器里看不到；"
                     + "想手工调就在场景里复制一个格子改成第 5 格。", hud);
             }
+        }
+
+        /// <summary>
+        /// 倒计时下方的地图机制说明是可选零件：没拖引用时会按名字找 `MapInfo`，
+        /// 再找不到就运行时补建。这里只提示一句，不算「接线缺失」。
+        /// </summary>
+        private static void CheckMapInfo(SerializedObject so)
+        {
+            SerializedProperty show = so.FindProperty("showMapInfo");
+            if (show != null && !show.boolValue)
+            {
+                return;
+            }
+
+            SerializedProperty property = so.FindProperty("mapInfo");
+            if (property != null && property.objectReferenceValue != null)
+            {
+                return;
+            }
+
+            Debug.Log("[HUD] 没有 MapInfo 文本：运行时会在倒计时下方补建一行「地图 · 机制」。"
+                + "想自己调位置 / 字号，用菜单「钟声 / 界面 / 补建 HUD 地图说明（场景）」，"
+                + "或手搭一个 Text 命名 MapInfo 再拖进 mapInfo 字段。");
         }
 
         /// <summary>槽位数固定是 <see cref="AbilitySlots.Count"/>（特质/普攻/本我/自我/超我），格子少了给个提示。</summary>

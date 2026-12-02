@@ -16,6 +16,7 @@ namespace Ring.Flow
         private float frameInterval = 0.05f;
         private float frameTimer;
         private int frameIndex;
+        private bool spinClockBlade;
 
         // 纯视觉偏移：判定仍走弹道自身的格坐标，这个偏移只影响画在哪里。
         private Vector2 visualOffset;
@@ -89,8 +90,23 @@ namespace Ring.Flow
             transform.localScale = new Vector3(scale, scale, 1f);
         }
 
+        /// <summary>钟表飞刃由表盘与指针合成，沿路径旋转并支持回程淡化。</summary>
+        public void ApplyClockBlade(Sprite sprite, float worldDiameter)
+        {
+            if (sprite == null) return;
+            EnsureRenderer();
+            frames = null;
+            spriteRenderer.sprite = sprite;
+            spriteRenderer.color = baseColor;
+            float native = sprite.bounds.size.x;
+            float scale = native > 0.0001f ? Mathf.Max(0.01f, worldDiameter) / native : 1f;
+            transform.localScale = new Vector3(scale, scale, 1f);
+            spinClockBlade = true;
+        }
+
         private void Update()
         {
+            if (spinClockBlade) transform.Rotate(0f, 0f, 540f * Time.deltaTime);
             if (frames == null || frames.Length <= 1 || spriteRenderer == null)
             {
                 return;

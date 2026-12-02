@@ -52,6 +52,10 @@ namespace Ring.UI
         public Image bellBadgeBorder;
         public Text bellValue;
         public Text roundValue;
+
+        /// <summary>倒计时下方的「地图 · 机制」一行；可不给，运行时按 buildMapInfoIfMissing 补建。</summary>
+        public Text mapInfo;
+
         public Text detailLabel;
     }
 
@@ -62,7 +66,9 @@ namespace Ring.UI
     /// - 左右各一块：名字在血条上方、血条居中、血条下方是虚线「技能槽」框，固定 5 格，
     ///   按 <see cref="AbilitySlots.All"/> 的顺序显示 **特质 / 普攻 / 本我 / 自我 / 超我**
     ///   各自装的是**哪个人设**（例：`特质 剑客`、`本我 钟表师`），空格只显示槽位名；
-    /// - 中间一块：圆角底牌里是「距离下一次钟声还有几秒」，下面一行是「回合 X / Y」。
+    /// - 中间一块：圆角底牌里是「距离下一次钟声还有几秒」，下面一行是「回合 X / Y」，
+    ///   再下面一行是「地图 · 机制」的极简提示（例：`Z2 蒸汽井盖 · 井口预警 1 秒 · 喷发 5 伤害`），
+    ///   地图一换（位置钟声 / B8 死亡重分配）就跟着换。
     ///
     /// 三层分工：
     /// - 本组件只管读（GameFlow → CharacterInstance.Loadout → 五个槽的人设名）和摆字，
@@ -104,6 +110,12 @@ namespace Ring.UI
         private const string BellBadgeBorderName = "BellBadgeBorder";
         private const string BellValueName = "BellValue";
         private const string RoundValueName = "RoundValue";
+
+        // 地图机制说明：手搭时叫 MapInfo（也认 MapMechanic / MapInfoLabel）。
+        private const string MapInfoName = "MapInfo";
+        private const string MapInfoAliasName = "MapMechanic";
+        private const string MapInfoLabelAliasName = "MapInfoLabel";
+
         private const string DetailName = "Detail";
 
         // 冷却显示：槽格下的两个可选子物体（留空则按这些名字自动找、再没有就运行时补建）。
@@ -173,6 +185,12 @@ namespace Ring.UI
         [SerializeField] private Image bellBadgeBorder;
         [SerializeField] private Text bellValue;
         [SerializeField] private Text roundValue;
+
+        [Header("引用：地图机制说明（可留空，运行时补建）")]
+        [SerializeField]
+        [Tooltip("倒计时下方那行「地图 · 机制」。子物体名 MapInfo（也认 MapMechanic）；留空时按名字找，找不到就补建。")]
+        private Text mapInfo;
+
         [SerializeField] private Text detailLabel;
 
         [Header("布局：五个能力槽")]
@@ -241,6 +259,38 @@ namespace Ring.UI
         [SerializeField]
         [Tooltip("普攻槽是否也走这套冷却表现。普攻间隔通常不到 1 秒，会频繁闪一下，默认关。")]
         private bool cooldownIncludeBasicAttack;
+
+        [Header("地图机制说明")]
+        [SerializeField]
+        [Tooltip("在倒计时下方显示「当前地图 · 机制一句话」。关掉则整行不显示，也不补建。")]
+        private bool showMapInfo = true;
+
+        [SerializeField]
+        [Tooltip("场景里没有 MapInfo 文本时，运行时在倒计时下方补建一行；关掉则完全用你手搭的那个（没搭就不显示）。")]
+        private bool buildMapInfoIfMissing = true;
+
+        [SerializeField]
+        [Tooltip("格式：{0}=地图名（含 Z 编号），{1}=机制极简提示。")]
+        private string mapInfoFormat = "{0} · {1}";
+
+        [SerializeField]
+        [Tooltip("补建时的字号。手搭的 Text 用自己的字号，不会被改。")]
+        private int mapInfoFontSize = 15;
+
+        [SerializeField]
+        [Tooltip("补建时的宽度。1920 参考分辨率下左右技能槽框各占 845、中间空带只有约 230，"
+            + "所以默认取 230：超长会在中间空带里折成两行，不会压到两侧的虚线框。手搭的 Text 用自己的尺寸。")]
+        private float mapInfoWidth = 230f;
+
+        [SerializeField]
+        [Tooltip("补建时的高度；默认按两行留（中间空带里折行用）。")]
+        private float mapInfoHeight = 44f;
+
+        [SerializeField]
+        [Tooltip("补建时与底牌（或回合行）之间的间距。")]
+        private float mapInfoGap = 4f;
+
+        [SerializeField] private Color mapInfoColor = new Color(0.86f, 0.91f, 0.98f, 0.92f);
 
         [Header("外观")]
         [SerializeField]
@@ -323,6 +373,7 @@ namespace Ring.UI
         private float opponentFillShown = 1f;
         private float dataTimer;
         private float lookTimer;
+        private string mapInfoSignature = string.Empty;
         private string lookSignature = string.Empty;
         private bool warnedNoFlow;
 
@@ -344,6 +395,7 @@ namespace Ring.UI
         {
             ResolveReferences();
             PrepareRows();
+            PrepareMapInfo();
         }
 
         private void OnEnable()
@@ -371,6 +423,7 @@ namespace Ring.UI
             EnsureFont(opponentTraitEmpty);
             EnsureFont(bellValue);
             EnsureFont(roundValue);
+            EnsureFont(mapInfo);
             EnsureFont(detailLabel);
 
             EnsureFontsIn(playerRow);
@@ -478,6 +531,9 @@ namespace Ring.UI
             if (bellBadgeBorder == null) bellBadgeBorder = FindImage(BellBadgeBorderName);
             if (bellValue == null) bellValue = FindText(BellValueName);
             if (roundValue == null) roundValue = FindText(RoundValueName);
+            if (mapInfo == null) mapInfo = FindText(MapInfoName);
+            if (mapInfo == null) mapInfo = FindText(MapInfoAliasName);
+            if (mapInfo == null) mapInfo = FindText(MapInfoLabelAliasName);
             if (detailLabel == null) detailLabel = FindText(DetailName);
 
             playerRow.box = playerTraitBox;
@@ -1132,6 +1188,7 @@ namespace Ring.UI
             FillSlotRow(opponentRow, opponent, false);
 
             RefreshRound();
+            RefreshMapInfo();
             RefreshDetail();
         }
 
@@ -1356,6 +1413,147 @@ namespace Ring.UI
                 outline.effectColor = textOutlineColor;
                 outline.effectDistance = new Vector2(1.5f, -1.5f);
             }
+        }
+
+        // ---------- 地图机制说明 ----------
+
+        /// <summary>
+        /// 倒计时下方的「地图 · 机制」。手搭了名为 MapInfo 的 Text 就沿用它的位置 / 字号 / 颜色；
+        /// 没搭且 <see cref="buildMapInfoIfMissing"/> 打开时补建一行贴在回合行（没有回合行就贴底牌）下面。
+        /// </summary>
+        private void PrepareMapInfo()
+        {
+            if (!showMapInfo)
+            {
+                if (mapInfo != null)
+                {
+                    mapInfo.gameObject.SetActive(false);
+                }
+
+                return;
+            }
+
+            if (mapInfo == null && buildMapInfoIfMissing)
+            {
+                mapInfo = BuildMapInfoLabel();
+            }
+
+            if (mapInfo == null)
+            {
+                return;
+            }
+
+            ApplyMapInfoLook();
+            RefreshMapInfo(true);
+        }
+
+        /// <summary>
+        /// 补建地图说明那一行。挂在「底牌所在的那一层」（默认是 `Center`）下，
+        /// 这样倒计时整体挪位时它会跟着走；纵向位置先看有没有回合行，没有就贴底牌下沿。
+        /// </summary>
+        private Text BuildMapInfoLabel()
+        {
+            Transform parent = bellBadge != null && bellBadge.transform.parent != null
+                ? bellBadge.transform.parent
+                : transform;
+
+            RectTransform rect = UiBuilder.CreateRect(parent, MapInfoName);
+            rect.anchorMin = new Vector2(0.5f, 1f);
+            rect.anchorMax = new Vector2(0.5f, 1f);
+            rect.pivot = new Vector2(0.5f, 1f);
+            rect.sizeDelta = new Vector2(mapInfoWidth, Mathf.Max(20f, mapInfoHeight));
+            rect.anchoredPosition = new Vector2(0f, MapInfoTop(parent));
+
+            var text = rect.gameObject.AddComponent<Text>();
+            text.text = string.Empty;
+            text.font = UiBuilder.GetFont();
+            text.fontSize = mapInfoFontSize;
+            text.color = mapInfoColor;
+            text.alignment = TextAnchor.UpperCenter;
+            text.horizontalOverflow = HorizontalWrapMode.Wrap;
+            text.verticalOverflow = VerticalWrapMode.Overflow;
+            text.raycastTarget = false;
+
+            return text;
+        }
+
+        /// <summary>补建时的纵向位置（上层锚点，向下为负）：回合行下面，没有回合行就底牌下面。</summary>
+        private float MapInfoTop(Transform parent)
+        {
+            RectTransform roundRect = roundValue != null ? roundValue.rectTransform : null;
+            if (roundRect != null && roundRect.parent == parent)
+            {
+                return roundRect.anchoredPosition.y - roundRect.sizeDelta.y - mapInfoGap;
+            }
+
+            RectTransform badgeRect = bellBadge != null ? bellBadge.rectTransform : null;
+            if (badgeRect != null && badgeRect.parent == parent)
+            {
+                return badgeRect.anchoredPosition.y - badgeRect.sizeDelta.y - mapInfoGap;
+            }
+
+            return -(112f + mapInfoGap);
+        }
+
+        private void ApplyMapInfoLook()
+        {
+            if (mapInfo == null)
+            {
+                return;
+            }
+
+            if (mapInfo.font == null)
+            {
+                mapInfo.font = UiBuilder.GetFont();
+            }
+
+            if (mapInfo.GetComponent<Outline>() == null)
+            {
+                var outline = mapInfo.gameObject.AddComponent<Outline>();
+                outline.effectColor = textOutlineColor;
+                outline.effectDistance = new Vector2(1.5f, -1.5f);
+            }
+        }
+
+        /// <summary>
+        /// 按玩家**当前所在区域**刷新这一行。地图一换（位置钟声换场地、B8 死亡重分配）就跟着换；
+        /// 只在「地图编号或文案变了」时重写文本，不每帧刷 UI。
+        /// </summary>
+        private void RefreshMapInfo(bool force = false)
+        {
+            if (mapInfo == null)
+            {
+                return;
+            }
+
+            if (!showMapInfo)
+            {
+                mapInfo.gameObject.SetActive(false);
+                return;
+            }
+
+            BattleMapInfo info = gameFlow != null ? gameFlow.CurrentMapInfo : null;
+            if (info == null)
+            {
+                // 还没开局 / 地图表里查不到：整行收起，别在倒计时下面挂一句「未知地图」。
+                mapInfo.gameObject.SetActive(false);
+                mapInfoSignature = string.Empty;
+                return;
+            }
+
+            string mechanic = info.MechanicShort;
+            string signature = ((int)info.Id).ToString(CultureInfo.InvariantCulture) + "|" + mechanic;
+            if (!force && signature == mapInfoSignature)
+            {
+                return;
+            }
+
+            mapInfoSignature = signature;
+            mapInfo.gameObject.SetActive(true);
+            mapInfo.color = mapInfoColor;
+            mapInfo.text = string.IsNullOrEmpty(mechanic)
+                ? info.DisplayName
+                : string.Format(mapInfoFormat, info.DisplayName, mechanic);
         }
 
         private void RefreshDetail()
@@ -1785,6 +1983,7 @@ namespace Ring.UI
             bellBadgeBorder = parts.bellBadgeBorder;
             bellValue = parts.bellValue;
             roundValue = parts.roundValue;
+            mapInfo = parts.mapInfo;
             detailLabel = parts.detailLabel;
 
             playerRow.box = playerTraitBox;
@@ -1797,6 +1996,7 @@ namespace Ring.UI
 
             // 生成器在 Awake 之后才回填引用，这里补一次槽位准备。
             PrepareRows();
+            PrepareMapInfo();
             lookSignature = string.Empty;
         }
     }

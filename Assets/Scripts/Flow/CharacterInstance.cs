@@ -212,7 +212,9 @@ namespace Ring.Flow
 
         /// <summary>
         /// 当前形象实际使用的人设：临时技能形象优先，否则用常驻形象。
-        /// 没有专属序列帧的人设统一借剑士占位。
+        /// 没有专属序列帧的人设回退为剑客 id（仅为兼容保留，看形象请用 VisualSkin）。
+        /// 注意：未集齐完整人设时场上是**默认形象**（<see cref="VisualSkin.Default"/>），
+        /// 它不对应任何数值人设，所以「看形象」请用 <see cref="VisualSkin"/>，不要用这个属性。
         /// </summary>
         public PersonaId VisualPersona
         {
@@ -220,8 +222,28 @@ namespace Ring.Flow
         }
 
         /// <summary>
+        /// 当前挂在 Visual 上的序列帧皮肤。未集齐完整人设 → 默认形象；集齐 → 本命；
+        /// 施放别人设技能期间 → 技能所属人设（时钟师没有美术，仍是默认形象）。
+        /// </summary>
+        public VisualSkin VisualSkin
+        {
+            get
+            {
+                if (skillVisualActive)
+                {
+                    return VisualSkins.Of(skillVisualPersona);
+                }
+
+                return BaseVisualSkin;
+            }
+        }
+
+        /// <summary>是否正挂着默认形象（未集齐完整人设，且没有临时切形）。</summary>
+        public bool IsDefaultSkin => VisualSkin == VisualSkin.Default;
+
+        /// <summary>
         /// 常驻形象（不施放技能时的样子）：
-        /// 未集齐完整人设 → 默认形象，暂借剑士占位（待机/跑动/跳跃/闪避）；
+        /// 未集齐完整人设 → 默认形象（Assets/Resources/DefaultCharacter）；
         /// 集齐完整人设 → 拼成的那套人设，使用它的全套动画资源。
         /// </summary>
         public PersonaId BaseVisualPersona
@@ -237,12 +259,27 @@ namespace Ring.Flow
             }
         }
 
+        private VisualSkin BaseVisualSkin
+        {
+            get
+            {
+                if (!HasCompleteSet)
+                {
+                    return VisualSkin.Default;
+                }
+
+                return VisualSkins.Of(CompletedPersona);
+            }
+        }
+
         /// <summary>该人设是否已有可播放的序列帧资源（决定技能要不要临时切形象）。</summary>
         public static bool HasPersonaArt(PersonaId source)
         {
             return source == PersonaId.Swordsman
                    || source == PersonaId.Spartan
-                   || source == PersonaId.Ranger;
+                   || source == PersonaId.Ranger
+                   || source == PersonaId.SteamMechanic
+                   || source == PersonaId.Clockmaker;
         }
 
         /// <summary>当前是否正挂着「临时技能形象」。</summary>
@@ -259,8 +296,10 @@ namespace Ring.Flow
         /// <summary>
         /// 使用某个技能前调用：未集齐完整人设时，临时切到技能所属人设的形象，
         /// 让对应动画组件（攻击/冲刺/治疗/举盾等）能够播放。
+        /// 平A 也算一次技能表现：默认形象没有攻击帧，剑士平A 同样要切成剑客。
         /// 返回是否真的发生了切换。
         /// </summary>
+        /// <param name="skillPersona">技能所属人设。</param>
         public bool BeginSkillVisual(PersonaId skillPersona)
         {
             // 集齐完整人设后直接用本命全套动画，不再为技能切形。
@@ -269,8 +308,10 @@ namespace Ring.Flow
                 return false;
             }
 
+            VisualSkin target = VisualSkins.Of(skillPersona);
+
             // 已经是目标形象（常驻或临时）：不必重建，避免白拆一次动画组件。
-            if (VisualPersona == skillPersona)
+            if (VisualSkin == target)
             {
                 return false;
             }
@@ -324,7 +365,20 @@ namespace Ring.Flow
                 return true;
             }
 
-            return false;
+            SteamMechanicSpriteAnimation steam = GetEnabledComponent<SteamMechanicSpriteAnimation>(visual);
+            if (steam != null && steam.IsActing)
+            {
+                return true;
+            }
+
+            ClockmakerSpriteAnimation clockmaker = GetEnabledComponent<ClockmakerSpriteAnimation>(visual);
+            if (clockmaker != null && clockmaker.IsActing)
+            {
+                return true;
+            }
+
+            DefaultCharacterSpriteAnimation fallback = GetEnabledComponent<DefaultCharacterSpriteAnimation>(visual);
+            return fallback != null && fallback.IsActing;
         }
 
         /// <summary>
@@ -337,8 +391,7 @@ namespace Ring.Flow
         }
 
         /// <summary>
-        /// 目前剑士/斯巴达/精灵游侠有序列帧；其余人设暂时借剑士当占位。
-        /// 新人设补齐美术后，在 RefreshVisualAnimation 里接上组件、再把这里放行即可。
+        /// 有专属序列帧的人设返回自身；没有专属美术的角色退回剑士占位。
         /// </summary>
         public static PersonaId ResolveVisualPersona(PersonaId source)
         {
@@ -347,6 +400,8 @@ namespace Ring.Flow
                 case PersonaId.Swordsman:
                 case PersonaId.Spartan:
                 case PersonaId.Ranger:
+                case PersonaId.SteamMechanic:
+                case PersonaId.Clockmaker:
                     return source;
                 default:
                     return PersonaId.Swordsman;
@@ -406,6 +461,24 @@ namespace Ring.Flow
             if (ranger != null)
             {
                 ranger.FlushPendingImpact();
+            }
+
+            SteamMechanicSpriteAnimation steam = GetEnabledComponent<SteamMechanicSpriteAnimation>(visual);
+            if (steam != null)
+            {
+                steam.FlushPendingImpact();
+            }
+
+            ClockmakerSpriteAnimation clockmaker = GetEnabledComponent<ClockmakerSpriteAnimation>(visual);
+            if (clockmaker != null)
+            {
+                clockmaker.FlushPendingImpact();
+            }
+
+            DefaultCharacterSpriteAnimation fallback = GetEnabledComponent<DefaultCharacterSpriteAnimation>(visual);
+            if (fallback != null)
+            {
+                fallback.FlushPendingImpact();
             }
         }
 
@@ -595,6 +668,11 @@ namespace Ring.Flow
             if (!abilities.TryConsumeLethalHit(out restored))
             {
                 return false;
+            }
+
+            if (Persona == PersonaId.Clockmaker)
+            {
+                GetVisualComponent<ClockmakerSpriteAnimation>()?.PlayLethalRewindFx();
             }
 
             if (!Rewind(abilities.RewindSeconds, StateRestoreMode.Full))
@@ -1159,50 +1237,70 @@ namespace Ring.Flow
             renderer.sortingOrder = isPlayer ? 10 : 5;
 
             // 形象规则：
-            // 1) 未集齐完整人设：常驻默认形象（暂借剑士占位），放技能时由 BeginSkillVisual 临时切形；
+            // 1) 未集齐完整人设：常驻默认形象（DefaultCharacter，待机/移动/跳跃/闪避），
+            //    放技能时由 BeginSkillVisual 临时切形；
             // 2) 集齐完整人设：常驻该人设，直接使用全套动画资源。
             // 颜色、尺寸与脚底对齐全部交给动画组件接管，这里不能再套占位色块。
-            PersonaId target = VisualPersona;
-
-            RefreshVisualAnimation(go, target);
+            RefreshVisualAnimation(go, VisualSkin);
         }
 
         /// <summary>
-        /// 让 Visual 上只有目标人设的序列帧组件处于启用状态，并刷新它的当前帧。
+        /// 让 Visual 上只有目标形象的序列帧组件处于启用状态，并刷新它的当前帧。
         /// 组件不销毁、只切换 enabled：
         /// 1) 同一帧内连续换形（技能连发）不会撞上 DisallowMultipleComponent 的延迟销毁；
         /// 2) 不必每次换形都重新 AddComponent（会重新 Load 帧资源），换形开销只剩状态切换。
         /// </summary>
-        private void RefreshVisualAnimation(GameObject visual, PersonaId target)
+        private void RefreshVisualAnimation(GameObject visual, VisualSkin target)
         {
             Transform visualTransform = visual.transform;
             var sword = visualTransform.GetComponent<SwordsmanSpriteAnimation>();
             var spartan = visualTransform.GetComponent<SpartanSpriteAnimation>();
             var ranger = visualTransform.GetComponent<ElfRangerSpriteAnimation>();
+            var steam = visualTransform.GetComponent<SteamMechanicSpriteAnimation>();
+            var clockmaker = visualTransform.GetComponent<ClockmakerSpriteAnimation>();
+            var fallback = visualTransform.GetComponent<DefaultCharacterSpriteAnimation>();
 
-            if (sword != null && target != PersonaId.Swordsman)
+            if (sword != null && target != VisualSkin.Swordsman)
             {
                 // 先停动作再禁用：禁用组件不会停协程，旧动作仍会继续写渲染器。
                 sword.CancelAction();
                 sword.enabled = false;
             }
 
-            if (spartan != null && target != PersonaId.Spartan)
+            if (spartan != null && target != VisualSkin.Spartan)
             {
                 spartan.CancelAction();
                 spartan.enabled = false;
             }
 
-            if (ranger != null && target != PersonaId.Ranger)
+            if (ranger != null && target != VisualSkin.Ranger)
             {
                 ranger.StopHalo();
                 ranger.CancelAction();
                 ranger.enabled = false;
             }
 
+            if (steam != null && target != VisualSkin.SteamMechanic)
+            {
+                steam.CancelAction();
+                steam.enabled = false;
+            }
+
+            if (clockmaker != null && target != VisualSkin.Clockmaker)
+            {
+                clockmaker.CancelAction();
+                clockmaker.enabled = false;
+            }
+
+            if (fallback != null && target != VisualSkin.Default)
+            {
+                fallback.CancelAction();
+                fallback.enabled = false;
+            }
+
             switch (target)
             {
-                case PersonaId.Spartan:
+                case VisualSkin.Spartan:
                     if (spartan == null)
                     {
                         // AddComponent 会立即触发 Awake，由组件自己加载帧并套用脚底对齐。
@@ -1216,7 +1314,7 @@ namespace Ring.Flow
 
                     return;
 
-                case PersonaId.Ranger:
+                case VisualSkin.Ranger:
                     if (ranger == null)
                     {
                         visual.AddComponent<ElfRangerSpriteAnimation>();
@@ -1229,7 +1327,33 @@ namespace Ring.Flow
 
                     return;
 
-                default:
+                case VisualSkin.SteamMechanic:
+                    if (steam == null)
+                    {
+                        visual.AddComponent<SteamMechanicSpriteAnimation>();
+                    }
+                    else
+                    {
+                        steam.enabled = true;
+                        steam.RefreshVisual();
+                    }
+
+                    return;
+
+                case VisualSkin.Clockmaker:
+                    if (clockmaker == null)
+                    {
+                        visual.AddComponent<ClockmakerSpriteAnimation>();
+                    }
+                    else
+                    {
+                        clockmaker.enabled = true;
+                        clockmaker.RefreshVisual();
+                    }
+
+                    return;
+
+                case VisualSkin.Swordsman:
                     if (sword == null)
                     {
                         visual.AddComponent<SwordsmanSpriteAnimation>();
@@ -1238,6 +1362,19 @@ namespace Ring.Flow
                     {
                         sword.enabled = true;
                         sword.RefreshVisual();
+                    }
+
+                    return;
+
+                default:
+                    if (fallback == null)
+                    {
+                        visual.AddComponent<DefaultCharacterSpriteAnimation>();
+                    }
+                    else
+                    {
+                        fallback.enabled = true;
+                        fallback.RefreshVisual();
                     }
 
                     return;

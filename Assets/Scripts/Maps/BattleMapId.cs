@@ -49,11 +49,18 @@ namespace Ring.Maps
         /// <summary>本图机制脚本类名（MapKitTest 命名空间，如「BambooNightMechanic」）。</summary>
         public string MechanicScript { get; private set; }
 
-        /// <summary>机制一句话说明，供 HUD 与文档展示。</summary>
+        /// <summary>机制一句话说明，供文档 / 日志展示（较长，会写全时间与数值）。</summary>
         public string MechanicSummary { get; private set; }
 
+        /// <summary>
+        /// 机制的极简提示（一两句短语，HUD 倒计时下方那一行专用）。
+        /// 与 <see cref="MechanicSummary"/> 的分工：摘要写全「多久一次、多少伤害」，
+        /// 简版只留「玩家一眼要躲什么」，太长会把 HUD 那行挤成两三行。
+        /// </summary>
+        public string MechanicShort { get; private set; }
+
         public BattleMapInfo(BattleMapId id, string displayName, string zoneName, string zoneFolder,
-            string configKey, string mechanicScript, string mechanicSummary)
+            string configKey, string mechanicScript, string mechanicSummary, string mechanicShort)
         {
             Id = id;
             DisplayName = displayName;
@@ -62,6 +69,7 @@ namespace Ring.Maps
             ConfigKey = configKey;
             MechanicScript = mechanicScript;
             MechanicSummary = mechanicSummary;
+            MechanicShort = mechanicShort;
         }
     }
 
@@ -91,17 +99,23 @@ namespace Ring.Maps
         private static readonly BattleMapInfo[] infos = new[]
         {
             new BattleMapInfo(BattleMapId.Map01, "Z1 雨夜竹林", "Z1_雨夜竹林", "01_BambooNight",
-                "bamboo", "BambooNightMechanic", "雷雨：随机落雷，低概率造成 40 点伤害并眩晕 1 秒"),
+                "bamboo", "BambooNightMechanic", "雷雨：随机落雷，低概率造成 40 点伤害并眩晕 1 秒",
+                "随机落雷 · 40 伤害并眩晕 1 秒"),
             new BattleMapInfo(BattleMapId.Map02, "Z2 蒸汽井盖", "Z2_蒸汽井盖", "02_Steam",
-                "steam", "SteamMechanic", "蒸汽：每 4~5 秒约 20% 井口预警 1 秒后喷发，单次 5 点伤害"),
+                "steam", "SteamMechanic", "蒸汽：每 4~5 秒约 20% 井口预警 1 秒后喷发，单次 5 点伤害",
+                "井口预警 1 秒 · 喷发 5 伤害"),
             new BattleMapInfo(BattleMapId.Map03, "Z3 竞技场", "Z3_竞技场", "03_Arena",
-                "arena", "ArenaMechanic", "竞技场：每 15 秒双方各叠加 15% 攻击力，可叠加"),
+                "arena", "ArenaMechanic", "竞技场：每 15 秒双方各叠加 15% 攻击力，可叠加",
+                "每 15 秒双方攻击力 +15%"),
             new BattleMapInfo(BattleMapId.Map04, "Z4 精灵森林", "Z4_精灵森林", "04_ElfForest",
-                "forest", "ForestMechanic", "精灵森林：抓取藤周期性冒芽、成熟、缠住目标后凋亡"),
+                "forest", "ForestMechanic", "精灵森林：抓取藤周期性冒芽、成熟、缠住目标后凋亡",
+                "藤蔓冒芽 · 缠住后凋亡"),
             new BattleMapInfo(BattleMapId.Map05, "Z5 钟塔", "Z5_钟塔", "05_ClockTower",
-                "clock", "ClockMechanic", "钟塔：每 10 秒钟声三选一（回溯 / 加速 ×1.15 / 减速 ×0.85）"),
+                "clock", "ClockMechanic", "钟塔：每 10 秒钟声三选一（回溯 / 加速 ×1.15 / 减速 ×0.85）",
+                "每 10 秒钟声：回溯 / 加速 / 减速"),
             new BattleMapInfo(BattleMapId.Map06, "Z6 洞穴", "Z6_洞窟", "06_Cave",
-                "cave", "CaveMechanic", "洞穴：每 8 秒落下 3~10 颗岩石，落地前 1 秒阴影预警，单次 10 点伤害"),
+                "cave", "CaveMechanic", "洞穴：每 8 秒落下 3~10 颗岩石，落地前 1 秒阴影预警，单次 10 点伤害",
+                "每 8 秒落石 · 阴影预警 1 秒"),
         };
 
         /// <summary>只读的六图资产映射表；下标 == 枚举值。</summary>
@@ -251,6 +265,13 @@ namespace Ring.Maps
         {
             BattleMapInfo info = Info(id);
             return info != null ? info.MechanicSummary : string.Empty;
+        }
+
+        /// <summary>本图机制的极简提示（HUD 一行专用）；非法编号返回空串。</summary>
+        public static string ToMechanicShort(this BattleMapId id)
+        {
+            BattleMapInfo info = Info(id);
+            return info != null ? info.MechanicShort : string.Empty;
         }
     }
 }

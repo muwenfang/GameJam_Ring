@@ -35,6 +35,9 @@ namespace Ring.Flow
         private SwordsmanSpriteAnimation spriteAnimation;
         private SpartanSpriteAnimation spartanAnimation;
         private ElfRangerSpriteAnimation rangerAnimation;
+        private SteamMechanicSpriteAnimation steamAnimation;
+        private ClockmakerSpriteAnimation clockmakerAnimation;
+        private DefaultCharacterSpriteAnimation defaultAnimation;
 
         public bool HasDodgeInvulnerability => body != null && body.HasDodgeInvulnerability;
 
@@ -72,10 +75,19 @@ namespace Ring.Flow
             // 攻击动画期间保留施放时锁定的朝向，避免移动输入把 SpriteRenderer.flipX 改回去。
             // 跳跃 / 闪避不算：这两个动作期间仍允许（跳跃）或本来就禁止（闪避）转身。
             SpartanSpriteAnimation spartanMotion = SpartanAnimation;
+            SteamMechanicSpriteAnimation steamMotion = SteamAnimation;
+            ClockmakerSpriteAnimation clockmakerMotion = ClockmakerAnimation;
+            DefaultCharacterSpriteAnimation defaultMotion = DefaultAnimation;
             bool actionPlaying = (SpriteAnimation != null && SpriteAnimation.IsActing)
                                  || (spartanMotion != null && spartanMotion.IsActing
                                      && !spartanMotion.IsJumping && !spartanMotion.IsDodging)
-                                 || (RangerAnimation != null && RangerAnimation.IsActing);
+                                 || (RangerAnimation != null && RangerAnimation.IsActing)
+                                 || (steamMotion != null && steamMotion.IsActing
+                                     && !steamMotion.IsJumping && !steamMotion.IsDodging)
+                                 || (clockmakerMotion != null && clockmakerMotion.IsActing
+                                     && !clockmakerMotion.IsJumping && !clockmakerMotion.IsDodging)
+                                 || (defaultMotion != null && defaultMotion.IsActing
+                                     && !defaultMotion.IsJumping && !defaultMotion.IsDodging);
 
             // 先处理闪避，再更新朝向：闪避方向要按「按下瞬间的朝向」判前后，
             // 而且闪避过程中 SetMoveInput 不能翻转朝向，否则后撤会被渲染成前冲。
@@ -101,6 +113,11 @@ namespace Ring.Flow
                 // 斯巴达没有专用闪避序列帧：用 Fall 的腾空收腿姿态顶替（0.25s，正好是闪避时长）。
                 spartanMotion?.PlayDodge();
 
+                // 蒸汽机械师 / 默认形象各有 4 / 7 帧闪避分镜。
+                steamMotion?.PlayDodge();
+                clockmakerMotion?.PlayDodge();
+                defaultMotion?.PlayDodge();
+
                 // 剑士有 6 帧翻滚（24fps = 0.25s，与闪避位移同步）。
                 // 素材固定朝右，往左闪时传 -1 做水平镜像，避免「向左位移、向右翻滚」；
                 // 镜像只改自己的 localScale.x，不动 CombatBody 的 flipX 口径。
@@ -122,6 +139,9 @@ namespace Ring.Flow
                 // 动画组件内部对 IsAirborne 的轮询仅作兜底（覆盖 AI / 技能起跳），并做幂等保护。
                 RangerAnimation?.PlayJump();
                 spartanMotion?.PlayJump();
+                steamMotion?.PlayJump();
+                clockmakerMotion?.PlayJump();
+                defaultMotion?.PlayJump();
             }
 
             if (logActionInputs && (input.DodgePressed || jumpPressed))
@@ -155,7 +175,7 @@ namespace Ring.Flow
 
         private void SetAnimationsMoving(bool moving)
         {
-            // 每帧都同步：三套动画组件常驻、按形象切换 enabled，被禁用的那套不会收到
+            // 每帧都同步：五套动画组件常驻、按形象切换 enabled，被禁用的那套不会收到
             // SetMoving，重新启用时（技能结束切回）需要下一帧立刻纠正到真实移动状态。
             // 组件自身对相同值会早退。
             SwordsmanSpriteAnimation animation = SpriteAnimation;
@@ -166,6 +186,9 @@ namespace Ring.Flow
 
             SpartanAnimation?.SetMoving(moving);
             RangerAnimation?.SetMoving(moving);
+            SteamAnimation?.SetMoving(moving);
+            ClockmakerAnimation?.SetMoving(moving);
+            DefaultAnimation?.SetMoving(moving);
         }
 
         // 技能临时换形时组件只是切 enabled：缓存只在仍启用时复用。
@@ -211,6 +234,51 @@ namespace Ring.Flow
                 }
 
                 return rangerAnimation;
+            }
+        }
+
+        private SteamMechanicSpriteAnimation SteamAnimation
+        {
+            get
+            {
+                if (steamAnimation == null || !steamAnimation.enabled)
+                {
+                    steamAnimation = instance != null
+                        ? instance.GetVisualComponent<SteamMechanicSpriteAnimation>()
+                        : GetComponentInChildren<SteamMechanicSpriteAnimation>();
+                }
+
+                return steamAnimation;
+            }
+        }
+
+        private DefaultCharacterSpriteAnimation DefaultAnimation
+        {
+            get
+            {
+                if (defaultAnimation == null || !defaultAnimation.enabled)
+                {
+                    defaultAnimation = instance != null
+                        ? instance.GetVisualComponent<DefaultCharacterSpriteAnimation>()
+                        : GetComponentInChildren<DefaultCharacterSpriteAnimation>();
+                }
+
+                return defaultAnimation;
+            }
+        }
+
+        private ClockmakerSpriteAnimation ClockmakerAnimation
+        {
+            get
+            {
+                if (clockmakerAnimation == null || !clockmakerAnimation.enabled)
+                {
+                    clockmakerAnimation = instance != null
+                        ? instance.GetVisualComponent<ClockmakerSpriteAnimation>()
+                        : GetComponentInChildren<ClockmakerSpriteAnimation>();
+                }
+
+                return clockmakerAnimation;
             }
         }
     }

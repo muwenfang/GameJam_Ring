@@ -91,6 +91,9 @@ namespace Ring.Flow
         private SwordsmanSpriteAnimation swordAnimation;
         private SpartanSpriteAnimation spartanAnimation;
         private ElfRangerSpriteAnimation rangerAnimation;
+        private SteamMechanicSpriteAnimation steamAnimation;
+        private ClockmakerSpriteAnimation clockmakerAnimation;
+        private DefaultCharacterSpriteAnimation defaultAnimation;
         private Sprite[] arrowFrames;
         private bool arrowFramesLoaded;
         private float projectileTime;
@@ -459,6 +462,9 @@ namespace Ring.Flow
             SwordAnimation?.CancelAction();
             SpartanAnimation?.CancelAction();
             RangerAnimation?.CancelAction();
+            SteamAnimation?.CancelAction();
+            ClockmakerAnimation?.CancelAction();
+            DefaultAnimation?.CancelAction();
         }
 
         private void EnsureDamageSubscription()
@@ -726,13 +732,37 @@ namespace Ring.Flow
                     playedRangerHeal = ranger.PlayHeal(definition.DurationSeconds);
                 }
 
-                // 其余自我增益（剑士敛息、蒸汽排气/高性能、钟表回溯……）
+                // 蒸汽机械师的「紧急排气 / 高性能模式」：有专属排气与增压分镜，命中帧之后再补光圈。
+                // 数值（回血 / 减伤 / 提速）都在 activation 里结算，动画只负责表现。
+                bool playedSteamSelf = false;
+                SteamMechanicSpriteAnimation steamSelf = SteamAnimation;
+                if (steamSelf != null && definition.Persona == PersonaId.SteamMechanic)
+                {
+                    if (slot == AbilitySlot.Ego)
+                    {
+                        playedSteamSelf = steamSelf.PlayEgo();
+                    }
+                    else if (slot == AbilitySlot.Superego)
+                    {
+                        playedSteamSelf = steamSelf.PlaySuperego();
+                    }
+                }
+
+                bool playedClockmakerSelf = false;
+                ClockmakerSpriteAnimation clockmakerSelf = ClockmakerAnimation;
+                if (clockmakerSelf != null && definition.Persona == PersonaId.Clockmaker
+                    && slot == AbilitySlot.Ego)
+                {
+                    playedClockmakerSelf = clockmakerSelf.PlayEgo();
+                }
+
+                // 其余自我增益（剑士敛息、钟表回溯……）
                 // 没有专属施法动画，统一在脚下点一圈「技能所属人设」色光圈。
                 // 斯巴达举盾会在 ExecuteAbility 之后播抬盾分镜，属于「已有动画」，不再叠光圈。
                 bool willPlayShieldAnim = definition.Persona == PersonaId.Spartan
                     && SpartanAnimation != null
                     && ResolveStanceId(definition, slot) == CombatStances.ShieldWall;
-                if (!playedRangerHeal && !willPlayShieldAnim)
+                if (!playedRangerHeal && !playedSteamSelf && !playedClockmakerSelf && !willPlayShieldAnim)
                 {
                     SpawnSkillRing(definition);
                 }
@@ -785,6 +815,17 @@ namespace Ring.Flow
                     }
                 }
 
+                // 蒸汽机械师：本我「高压喷射」在喷射帧（0.30s）出弹，其余弹道用蒸汽铳分镜（0.20s）。
+                SteamMechanicSpriteAnimation steam = SteamAnimation;
+                if (steam != null && definition.Persona == PersonaId.SteamMechanic)
+                {
+                    bool sprayed = slot == AbilitySlot.Id ? steam.PlayId(release) : steam.PlayAttack(release);
+                    if (sprayed)
+                    {
+                        return;
+                    }
+                }
+
                 ScheduleTimedResolve(serial, activation.WindupSeconds, release);
                 return;
             }
@@ -796,6 +837,29 @@ namespace Ring.Flow
                 definition.KnockbackCells, definition.SlowPercent, definition.SlowSeconds,
                 definition.StunSeconds, definition.RootSeconds, definition.DamageTakenBonusPercent,
                 EffectDuration(definition)));
+
+            ClockmakerSpriteAnimation clockmaker = ClockmakerAnimation;
+            if (clockmaker != null && definition.Persona == PersonaId.Clockmaker)
+            {
+                if (slot == AbilitySlot.Id && clockmaker.PlayId(resolve))
+                {
+                    return;
+                }
+
+                if (slot == AbilitySlot.Superego)
+                {
+                    System.Action fieldResolve = GuardEffect(serial, () =>
+                    {
+                        clockmaker.PlayTimeField(Mathf.Max(unitsPerCell, definition.RadiusCells * unitsPerCell),
+                            definition.DurationSeconds);
+                        ResolveShape(definition, aimedDirection, definition.Damage, DamageTags.Skill,
+                            definition.KnockbackCells, definition.SlowPercent, definition.SlowSeconds,
+                            definition.StunSeconds, definition.RootSeconds, definition.DamageTakenBonusPercent,
+                            EffectDuration(definition));
+                    });
+                    if (clockmaker.PlaySuperego(fieldResolve)) return;
+                }
+            }
 
             // 与平A一致：非位移、非弹道的技能也要有挥砍/出拳表现，
             // 否则伤害在第 0 帧就结算，画面上人物纹丝不动 —— 玩家会当成「技能没生效」。
@@ -858,6 +922,7 @@ namespace Ring.Flow
             // 箭矢是精灵游侠专属表现：不仅要求「技能来自游侠」，
             // 还要求施法者本人确实挂着游侠的序列帧（拆卡/复制体/其他角色借卡时不会射箭）。
             bool arrowVisual = definition.Persona == PersonaId.Ranger && RangerAnimation != null;
+            bool clockBladeVisual = definition.Persona == PersonaId.Clockmaker && definition.Returns;
 
             if (definition.Shape == AbilityShape.Fan && definition.PelletCount > 1)
             {
@@ -883,7 +948,8 @@ namespace Ring.Flow
                     VulnerabilityPercent = definition.DamageTakenBonusPercent,
                     VulnerabilitySeconds = EffectDuration(definition),
                     Slot = (int)slot,
-                    ArrowVisual = arrowVisual
+                    ArrowVisual = arrowVisual,
+                    ClockBladeVisual = clockBladeVisual
                 };
                 projectiles.SpawnFan(template, definition.PelletCount, definition.SpreadDegrees);
                 return;
@@ -912,7 +978,8 @@ namespace Ring.Flow
                 VulnerabilityPercent = definition.DamageTakenBonusPercent,
                 VulnerabilitySeconds = EffectDuration(definition),
                 Slot = (int)slot,
-                ArrowVisual = arrowVisual
+                ArrowVisual = arrowVisual,
+                ClockBladeVisual = clockBladeVisual
             });
         }
 
@@ -1474,7 +1541,8 @@ namespace Ring.Flow
                 return false;
             }
 
-            // 未集齐完整人设时：平A 也临时切到攻击卡所属人设的形象（游侠普攻要射箭）。
+            // 未集齐完整人设时：平A 也临时切到攻击卡所属人设的形象。
+            // 默认形象只有待机/移动/跳跃/闪避，剑士平A 也要切成剑客才能挥砍。
             instance.BeginSkillVisual(definition.Persona);
 
             // 点击只负责「通知释放攻击」：挥砍方向沿用角色当前朝向（A/D 决定的左右），
@@ -1507,6 +1575,26 @@ namespace Ring.Flow
             // 游侠短弓：10 帧 20fps，撒放帧 6 = 0.30s，箭在抬手之后才离弦。
             ElfRangerSpriteAnimation ranger = RangerAnimation;
             if (ranger != null && ranger.PlayAttack(resolve))
+            {
+                return true;
+            }
+
+            // 蒸汽机械师蒸汽铳：4 帧 10fps，开火帧 2 = 0.20s，与技能表前摇一致。
+            SteamMechanicSpriteAnimation steam = SteamAnimation;
+            if (steam != null && steam.PlayAttack(resolve))
+            {
+                return true;
+            }
+
+            ClockmakerSpriteAnimation clockmaker = ClockmakerAnimation;
+            if (clockmaker != null && clockmaker.PlayAttack(resolve))
+            {
+                return true;
+            }
+
+            // 默认形象的匕首突刺（借 Dodge 的突进分镜，素材没有攻击帧）。
+            DefaultCharacterSpriteAnimation fallback = DefaultAnimation;
+            if (fallback != null && fallback.PlayAttack(resolve))
             {
                 return true;
             }
@@ -1873,6 +1961,13 @@ namespace Ring.Flow
                             view.SetVisualOffset(new Vector2(side * 0.45f, 1.0f));
                         }
                     }
+                    else if (state.Spec.ClockBladeVisual)
+                    {
+                        Sprite blade = Resources.Load<Sprite>("ClockmakerFX/ClockBlade");
+                        view.ApplyClockBlade(blade, 0.52f);
+                        view.SetTint(Color.white);
+                        view.SetVisualOffset(new Vector2(0f, 0.9f));
+                    }
 
                     projectileViews[state] = view;
                 }
@@ -1996,6 +2091,51 @@ namespace Ring.Flow
             }
         }
 
+        private SteamMechanicSpriteAnimation SteamAnimation
+        {
+            get
+            {
+                if (steamAnimation == null || !steamAnimation.enabled)
+                {
+                    steamAnimation = instance != null
+                        ? instance.GetVisualComponent<SteamMechanicSpriteAnimation>()
+                        : GetComponentInChildren<SteamMechanicSpriteAnimation>();
+                }
+
+                return steamAnimation;
+            }
+        }
+
+        private ClockmakerSpriteAnimation ClockmakerAnimation
+        {
+            get
+            {
+                if (clockmakerAnimation == null || !clockmakerAnimation.enabled)
+                {
+                    clockmakerAnimation = instance != null
+                        ? instance.GetVisualComponent<ClockmakerSpriteAnimation>()
+                        : GetComponentInChildren<ClockmakerSpriteAnimation>();
+                }
+
+                return clockmakerAnimation;
+            }
+        }
+
+        private DefaultCharacterSpriteAnimation DefaultAnimation
+        {
+            get
+            {
+                if (defaultAnimation == null || !defaultAnimation.enabled)
+                {
+                    defaultAnimation = instance != null
+                        ? instance.GetVisualComponent<DefaultCharacterSpriteAnimation>()
+                        : GetComponentInChildren<DefaultCharacterSpriteAnimation>();
+                }
+
+                return defaultAnimation;
+            }
+        }
+
         /// <summary>弹道视觉用的箭矢序列帧（只加载一次，全角色共用）。</summary>
         private Sprite[] ArrowFrames()
         {
@@ -2058,7 +2198,22 @@ namespace Ring.Flow
                 return true;
             }
 
-            return false;
+            // 蒸汽机械师：混装近战技能时用蒸汽铳开火分镜顶替。
+            SteamMechanicSpriteAnimation steam = SteamAnimation;
+            if (steam != null && steam.PlayAttack(onImpact))
+            {
+                return true;
+            }
+
+            ClockmakerSpriteAnimation clockmaker = ClockmakerAnimation;
+            if (clockmaker != null && clockmaker.PlayAttack(onImpact))
+            {
+                return true;
+            }
+
+            // 默认形象：没有专属技能分镜，用匕首突刺顶一下，保证「按下 → 有动作 → 结算」。
+            DefaultCharacterSpriteAnimation fallback = DefaultAnimation;
+            return fallback != null && fallback.PlayAttack(onImpact);
         }
 
         /// <summary>同 <see cref="TryPlayCasterAction"/>，但走突刺分镜。</summary>

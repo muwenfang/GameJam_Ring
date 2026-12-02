@@ -5,7 +5,7 @@ using UnityEngine.UI;
 namespace Ring.UI
 {
     /// <summary>
-    /// 用代码搭一套战斗 HUD 的默认布局（左右血条 + 五个能力槽、中间倒计时与回合数）。
+    /// 用代码搭一套战斗 HUD 的默认布局（左右血条 + 五个能力槽、中间倒计时 / 回合数 / 地图机制说明）。
     ///
     /// 用途有两个：
     /// 1）场景里没有 HUD 时，<see cref="GameUiController"/> 在运行时兜底搭一套，保证「点开始就有界面」；
@@ -26,6 +26,15 @@ namespace Ring.UI
         private const float TraitBoxHeight = 84f;
         private const float TraitBoxTop = 78f;
         private const float BadgeSize = 112f;
+
+        /// <summary>
+        /// 地图机制说明那一行：字号 15、宽 230、两行高，贴在「回合」下面 4 像素。
+        /// 宽度刻意压到中间空带（1920 下约 845..1075）以内，折行也不会压到两侧技能槽的虚线框。
+        /// </summary>
+        private const int MapInfoFontSize = 15;
+        private const float MapInfoWidth = 230f;
+        private const float MapInfoHeight = 44f;
+        private const float MapInfoGap = 4f;
 
         /// <summary>单个能力槽格：宽 112、高 58（上行槽位名 13、下行人设名 20）。5 格 + 4 间距 = 592，塞得进 796 的槽位行。</summary>
         private const float SlotChipWidth = 112f;
@@ -253,10 +262,18 @@ namespace Ring.UI
                 new Vector2(0.5f, 1f), new Vector2(0.5f, 1f), new Vector2(0.5f, 1f),
                 new Vector2(0f, -BadgeSize - 8f), new Vector2(240f, 30f));
 
+            // 地图机制说明：贴在「回合」下面，跑起来由 BattleHud 填「当前区域 · 机制」，换图自动换字。
+            Text mapInfo = CreateText(
+                center, "MapInfo", string.Empty, MapInfoFontSize,
+                new Color(0.86f, 0.91f, 0.98f, 0.92f), TextAnchor.UpperCenter,
+                new Vector2(0.5f, 1f), new Vector2(0.5f, 1f), new Vector2(0.5f, 1f),
+                new Vector2(0f, -BadgeSize - 8f - 30f - MapInfoGap), new Vector2(MapInfoWidth, MapInfoHeight));
+
             parts.bellBadge = badgeImage;
             parts.bellBadgeBorder = badgeBorderImage;
             parts.bellValue = bellValue;
             parts.roundValue = roundValue;
+            parts.mapInfo = mapInfo;
         }
 
         // ---------- 左下明细 ----------

@@ -37,6 +37,9 @@ namespace Ring.Combat
         /// </summary>
         public bool ArrowVisual;
 
+        /// <summary>钟表师的折返时钟飞刃视觉。</summary>
+        public bool ClockBladeVisual;
+
         public CombatStatusSpec[] BuildStatuses()
         {
             var statuses = new List<CombatStatusSpec>(3);
@@ -337,7 +340,8 @@ namespace Ring.Combat
                 StatusId = source.StatusId,
                 VisualSize = source.VisualSize,
                 Slot = source.Slot,
-                ArrowVisual = source.ArrowVisual
+                ArrowVisual = source.ArrowVisual,
+                ClockBladeVisual = source.ClockBladeVisual
             };
         }
 

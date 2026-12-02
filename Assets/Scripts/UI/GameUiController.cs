@@ -1,4 +1,4 @@
-using System.Collections.Generic;
+﻿using System.Collections.Generic;
 using Ring.Characters;
 using Ring.Flow;
 using Ring.Inputs;
@@ -404,6 +404,9 @@ namespace Ring.UI
             }
 
             RefreshMapLabels(map);
+
+            // HUD 倒计时下方那行「地图 · 机制」也要跟着换；这里立刻刷一次，不必等 0.12 秒的轮询。
+            RefreshHud();
 
             if (logUi)
             {
