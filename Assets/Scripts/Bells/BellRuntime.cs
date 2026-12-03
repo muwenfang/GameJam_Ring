@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using Ring.Characters;
 using Ring.Core;
 
 namespace Ring.Bells
@@ -290,12 +291,23 @@ namespace Ring.Bells
                 return false;
             }
 
+            // 12-03 修订：已集齐人设的牌锁定，不能被夺取（否则会拆散完整套）。
+            PersonaId victimLockedPersona;
+            bool victimLocked = BellCards.TryGetCompletePersona(
+                victim.Traits, victim.Skills, out victimLockedPersona);
+
             // 先尝试特质，再尝试技能（B6 未规定顺序，按卡面稀有度取特质优先）。
             for (int i = 0; i < victim.Traits.Count; i++)
             {
                 TraitCard card = victim.Traits[i];
+                if (victimLocked && card.Persona == victimLockedPersona)
+                {
+                    continue;
+                }
+
                 if (victim.RemoveTrait(card) && winner.AddTrait(card))
                 {
+                    GiveVictimRandomTrait(victim, card.Persona);
                     return true;
                 }
             }
@@ -303,13 +315,49 @@ namespace Ring.Bells
             for (int i = 0; i < victim.Skills.Count; i++)
             {
                 SkillCard card = victim.Skills[i];
+                if (victimLocked && card.Persona == victimLockedPersona)
+                {
+                    continue;
+                }
+
                 if (victim.RemoveSkill(card) && winner.AddSkill(card))
                 {
+                    GiveVictimRandomSkill(victim, card);
                     return true;
                 }
             }
 
             return false;
+        }
+
+        /// <summary>
+        /// 12-03 修订：被夺走一张牌后，被夺方立刻从总池随机补一张同槽位、不同人设的牌。
+        /// 特质与技能分开处理；补牌不改变总池，只保证被夺方槽位不空。
+        /// </summary>
+        private void GiveVictimRandomTrait(IBellParticipant victim, PersonaId takenPersona)
+        {
+            int start = Random.NextInt(0, PersonaIds.Count);
+            for (int i = 0; i < PersonaIds.Count; i++)
+            {
+                PersonaId persona = PersonaIds.All[(start + i) % PersonaIds.Count];
+                if (persona != takenPersona && victim.AddTrait(new TraitCard(persona)))
+                {
+                    return;
+                }
+            }
+        }
+
+        private void GiveVictimRandomSkill(IBellParticipant victim, SkillCard taken)
+        {
+            int start = Random.NextInt(0, PersonaIds.Count);
+            for (int i = 0; i < PersonaIds.Count; i++)
+            {
+                PersonaId persona = PersonaIds.All[(start + i) % PersonaIds.Count];
+                if (persona != taken.Persona && victim.AddSkill(new SkillCard(persona, taken.Tier)))
+                {
+                    return;
+                }
+            }
         }
 
         /// <summary>

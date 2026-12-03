@@ -80,6 +80,11 @@ namespace Ring.Maps
         private float groundRows = 1f;
 
         [SerializeField]
+        [Tooltip("地面视觉策略。默认 Auto：有单格地面 tile 就铺满，没有就只做碰撞（蒸汽/丛林）。"
+                 + "有 MapScreenFitter 时以它的设置为准。")]
+        private GroundVisualMode groundVisual = GroundVisualMode.Auto;
+
+        [SerializeField]
         [Tooltip("进入地图时自动把背景铺满视口、地面压到图片底部那层。关掉则完全用场景里保存的静态数值。")]
         private bool autoFitOnEnter = true;
 
@@ -210,7 +215,8 @@ namespace Ring.Maps
             if (bg != null && ground != null && box != null && cam != null
                 && MapStageBuilder.TryApply(
                     cam, transform, bg, ground, box,
-                    designColumns, designRows, groundRows, MapStageBuilder.FallbackSpriteSize, out computed))
+                    designColumns, designRows, groundRows, MapStageBuilder.FallbackSpriteSize,
+                    groundVisual, out computed))
             {
                 stage = computed;
                 return true;

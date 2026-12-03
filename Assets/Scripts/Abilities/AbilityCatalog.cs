@@ -263,9 +263,10 @@ namespace Ring.Abilities
 
             {
                 AbilityDefinition d = Define(PersonaId.Swordsman, AbilitySlot.Id, "突进斩",
-                    "向输入方向突进 2 格，覆盖长 3 × 宽 2 线性区域；伤害 12；CD 2s（全表最短）。",
+                    "向输入方向突进 3 格，覆盖长 3 × 宽 2 线性区域；伤害 12；CD 2s（全表最短）。",
                     AbilityShape.Rect);
-                d.DashCells = 2f;
+                d.DashCells = 3f;
+                d.DashSpeedCellsPerSecond = 8f;
                 d.AreaLengthCells = 3f;
                 d.AreaWidthCells = 2f;
                 d.Damage = 12f;

@@ -123,6 +123,12 @@ namespace Ring.Flow
         private bool castInterruptible;
         private bool subscribedToDamage;
 
+        /// <summary>本组件是否正握着移动锁（用于动画播完后精确释放）。</summary>
+        private bool castMovementLocked;
+
+        /// <summary>这一轮施法是否点亮了游侠治疗光晕（光晕比治疗分镜长，必须一起等完）。</summary>
+        private bool castWaitsForHalo;
+
         /// <summary>前摇中：输入已锁、伤害尚未落地。</summary>
         public bool IsCasting => castPhase == CastPhase.Windup;
 
@@ -171,6 +177,7 @@ namespace Ring.Flow
 
             TickCastState(Time.deltaTime);
             TickSkillVisual();
+            TickCastMovementLock();
 
             GameInput input = GameInput.Instance;
             // AbilityCaster 也可能被场景里的旧对象或 AI 挂载；全局玩家输入只由玩家消费。
@@ -217,12 +224,11 @@ namespace Ring.Flow
             castWindupSeconds = EffectiveWindup(activation);
             castElapsed = 0f;
             recoveryRemaining = 0f;
+            castWaitsForHalo = false;
 
-            // 位移方向在按下瞬间就锁定，前摇期间不能再靠走位抵消后摇。
-            if (body != null)
-            {
-                body.SetMovementLocked(true);
-            }
+            // 移动锁一直持续到整段施法动画播完（见 TickCastMovementLock），
+            // 命中帧只结束前摇，不能在收招动作还在播时就恢复走位。
+            LockMovementForCast();
 
             EnsureDamageSubscription();
         }
@@ -309,10 +315,8 @@ namespace Ring.Flow
             castPhase = CastPhase.Recovery;
             recoveryRemaining = CastRecoverySeconds;
             UnsubscribeDamage();
-            if (body != null)
-            {
-                body.SetMovementLocked(false);
-            }
+            // 这里不释放移动锁：生效帧通常只是动作中段，收招动画播完才由
+            // TickCastMovementLock 放行，避免边走边取消收招姿态。
         }
 
         /// <summary>受击打断：前摇作废、命中不落地、冷却不返还。</summary>
@@ -336,10 +340,8 @@ namespace Ring.Flow
             castPhase = CastPhase.Recovery;
             recoveryRemaining = InterruptedRecoverySeconds;
             UnsubscribeDamage();
-            if (body != null)
-            {
-                body.SetMovementLocked(false);
-            }
+            // 受击打断会 CancelCasterAction()，动画已不存在，可以立刻恢复移动。
+            ReleaseMovementLock();
 
             instance.Abilities?.CancelCast();
 
@@ -403,10 +405,107 @@ namespace Ring.Flow
             }
         }
 
+        private void LockMovementForCast()
+        {
+            castMovementLocked = true;
+            if (body != null)
+            {
+                body.SetMovementLocked(true);
+            }
+        }
+
+        private void ReleaseMovementLock()
+        {
+            if (!castMovementLocked)
+            {
+                return;
+            }
+
+            castMovementLocked = false;
+            castWaitsForHalo = false;
+            if (body != null)
+            {
+                body.SetMovementLocked(false);
+            }
+        }
+
+        /// <summary>
+        /// 整段施法动画播完才恢复移动：命中帧只结束前摇，收招帧仍属于这次施法。
+        /// 后摇计时只限制「不能接下一个动作」，不提前放行移动。
+        /// </summary>
+        private void TickCastMovementLock()
+        {
+            if (!castMovementLocked || castPhase == CastPhase.Windup)
+            {
+                return;
+            }
+
+            if (IsCastAnimationPlaying())
+            {
+                return;
+            }
+
+            ReleaseMovementLock();
+        }
+
+        /// <summary>
+        /// 是否有属于这次施法的序列帧动作还在播。
+        /// 游侠「自然恩赐」的治疗分镜只有 0.8s，但光晕会亮 1.5s；这轮施法点亮了光晕时
+        /// 必须把光晕也算进动作，否则分镜一结束就会提前解锁。
+        /// 斯巴达举满盾后是可移动的持续姿态，不把角色钉在原地（抬盾阶段仍算动作）。
+        /// </summary>
+        private bool IsCastAnimationPlaying()
+        {
+            SwordsmanSpriteAnimation swordsman = SwordAnimation;
+            if (swordsman != null && swordsman.IsActing)
+            {
+                return true;
+            }
+
+            SpartanSpriteAnimation spartan = SpartanAnimation;
+            if (spartan != null)
+            {
+                if (spartan.IsShielding)
+                {
+                    // 抬盾 → 举满期间不能走；举满后按姿态移速（0.5×）缓慢移动。
+                    return !spartan.IsShieldRaised;
+                }
+
+                if (spartan.IsActing)
+                {
+                    return true;
+                }
+            }
+
+            ElfRangerSpriteAnimation ranger = RangerAnimation;
+            if (ranger != null && (ranger.IsActing || (castWaitsForHalo && ranger.IsHaloActive)))
+            {
+                return true;
+            }
+
+            SteamMechanicSpriteAnimation steam = SteamAnimation;
+            if (steam != null && steam.IsActing)
+            {
+                return true;
+            }
+
+            ClockmakerSpriteAnimation clockmaker = ClockmakerAnimation;
+            if (clockmaker != null && clockmaker.IsActing)
+            {
+                return true;
+            }
+
+            DefaultCharacterSpriteAnimation fallback = DefaultAnimation;
+            return fallback != null && fallback.IsActing;
+        }
+
         private void AbortCastOnDeath()
         {
             if (castPhase == CastPhase.Idle && !subscribedToDamage)
             {
+                // 后摇已结束、但收招动画可能还没播完：死亡也必须把移动锁放掉，
+                // 否则尸体 / 复活后的角色会一直保持锁定。
+                ReleaseMovementLock();
                 instance?.EndSkillVisual();
                 return;
             }
@@ -423,10 +522,7 @@ namespace Ring.Flow
             castPhase = CastPhase.Idle;
             castEffectResolved = false;
             recoveryRemaining = 0f;
-            if (body != null)
-            {
-                body.SetMovementLocked(false);
-            }
+            ReleaseMovementLock();
 
             // 死亡后立即回到常驻形象：否则尸体会一直停在被临时换上的技能人设上。
             instance?.EndSkillVisual();
@@ -491,10 +587,7 @@ namespace Ring.Flow
 
             castPhase = CastPhase.Idle;
             castEffectResolved = false;
-            if (body != null)
-            {
-                body.SetMovementLocked(false);
-            }
+            ReleaseMovementLock();
         }
 
         // ---------------- UI 按钮入口 ----------------
@@ -547,6 +640,18 @@ namespace Ring.Flow
                 {
                     Debug.Log("[技能] " + (IsCasting ? "前摇" : "后摇") + "中，暂时无法施放 "
                         + definition.ToDisplayName(), this);
+                }
+
+                return false;
+            }
+
+            // 后摇结束但施法动画还没播完时，移动锁仍然握着；此时也不接新技能，
+            // 否则新动作会打断/覆盖当前收招，移动锁的释放时机就跟着乱掉。
+            if (castMovementLocked)
+            {
+                if (logCasts)
+                {
+                    Debug.Log("[技能] 施法动画未播完，暂时无法施放 " + definition.ToDisplayName(), this);
                 }
 
                 return false;
@@ -719,6 +824,12 @@ namespace Ring.Flow
                     && definition.HealAmount > 0f)
                 {
                     playedRangerHeal = ranger.PlayHeal(definition.DurationSeconds);
+                    if (playedRangerHeal)
+                    {
+                        // 光晕从命中帧开始、持续 DurationSeconds，比 0.8s 的治疗分镜长，
+                        // 施法锁要等光晕也收起才释放，否则玩家会在光晕还亮着时就能走位/平A。
+                        castWaitsForHalo = true;
+                    }
                 }
 
                 // 蒸汽机械师的「紧急排气 / 高性能模式」：有专属排气与增压分镜，命中帧之后再补光圈。
@@ -1484,7 +1595,9 @@ namespace Ring.Flow
                 return false;
             }
 
-            if (castPhase != CastPhase.Idle)
+            // 后摇结束但施法动画还没播完时，移动锁仍然握着；此时若允许多打一下平A，
+            // 平A 动画会接在施法动作后面，移动锁就会被错误地延长到平A 结束。
+            if (castPhase != CastPhase.Idle || castMovementLocked)
             {
                 return false;
             }

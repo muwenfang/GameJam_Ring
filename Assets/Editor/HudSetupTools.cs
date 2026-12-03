@@ -228,6 +228,81 @@ namespace Ring.EditorTools
                 + "第 5 格由运行时补建时会沿用同一尺寸。", hud);
         }
 
+        [MenuItem("钟声/界面/补齐 HUD 技能槽格到 5 个（场景）", false, 45)]
+        private static void EnsureFiveSlotChips()
+        {
+            BattleHud hud = Object.FindObjectOfType<BattleHud>(true);
+            if (hud == null)
+            {
+                Debug.LogWarning("[HUD] 场景里没有 BattleHud，先用「钟声 / 界面 / 生成战斗 HUD（场景）」。");
+                return;
+            }
+
+            var so = new SerializedObject(hud);
+            int added = EnsureRowChips(so, "playerTraitRow", "玩家") + EnsureRowChips(so, "opponentTraitRow", "对手");
+            if (added == 0)
+            {
+                Debug.Log("[HUD] 两排槽位都已经是 " + AbilitySlots.Count + " 格，没有改动。", hud);
+                return;
+            }
+
+            EditorSceneManager.MarkSceneDirty(hud.gameObject.scene);
+            Debug.Log(
+                "[HUD] 已补建 " + added + " 个槽格（复制同排最后一格，尺寸 / 配色 / 字体完全一致，文字留空由运行时填）。"
+                + "补出来的格子是普通 GameObject，可以直接拖位置、改颜色。", hud);
+        }
+
+        /// <summary>
+        /// 把一侧槽位行补到 <see cref="AbilitySlots.Count"/> 格：复制最后一格、改名 `Trait_i`、清空文字。
+        /// 运行时本来也会补（<see cref="BattleHud"/> 的 PrepareRow），但那样只在 Play 里看得见、编辑器里调不了。
+        /// </summary>
+        private static int EnsureRowChips(SerializedObject so, string propertyName, string side)
+        {
+            SerializedProperty property = so.FindProperty(propertyName);
+            var row = property != null ? property.objectReferenceValue as RectTransform : null;
+            if (row == null)
+            {
+                return 0;
+            }
+
+            int added = 0;
+            while (row.childCount < AbilitySlots.Count)
+            {
+                Transform template = row.GetChild(row.childCount - 1);
+                if (template == null || template.GetComponentInChildren<Text>(true) == null)
+                {
+                    Debug.LogWarning(
+                        "[HUD] " + side + " 槽位行最后那个子物体（" + (template != null ? template.name : "null")
+                        + "）里没有 Text，没法照着它补格；请先手搭一格。", row);
+                    break;
+                }
+
+                int index = row.childCount;
+                GameObject clone = Object.Instantiate(template.gameObject, row);
+                Undo.RegisterCreatedObjectUndo(clone, "补齐 HUD 技能槽格");
+                clone.name = "Trait_" + index;
+
+                // 手搭的格子文案是空的（运行时填人设名），复制出来的也保持一致，
+                // 免得编辑器里出现两格一模一样的假文案。
+                foreach (Text text in clone.GetComponentsInChildren<Text>(true))
+                {
+                    if (text != null && text.name != "Cooldown")
+                    {
+                        text.text = string.Empty;
+                    }
+                }
+
+                added++;
+            }
+
+            if (added > 0)
+            {
+                Debug.Log("[HUD] " + side + " 槽位行：" + (row.childCount - added) + " → " + row.childCount + " 格", row);
+            }
+
+            return added;
+        }
+
         /// <summary>把一侧槽位行里的每个格子调到目标宽度（受行宽约束），返回实际改动的格数。</summary>
         private static int WidenRow(SerializedObject so, string propertyName, string side)
         {
@@ -349,7 +424,7 @@ namespace Ring.EditorTools
                 Debug.LogWarning(
                     "[HUD] 技能槽格不足 5 个：" + string.Join("；", tooFewSlots)
                     + "。运行时会把缺的格子补出来（沿用第 1 格的尺寸），但编辑器里看不到；"
-                    + "想手工调就在场景里复制一个格子改成第 5 格。", hud);
+                    + "想手工调就用菜单「钟声 / 界面 / 补齐 HUD 技能槽格到 5 个（场景）」，或在场景里复制一个格子改名 Trait_4。", hud);
             }
         }
 

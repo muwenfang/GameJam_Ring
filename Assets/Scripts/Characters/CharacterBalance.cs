@@ -22,7 +22,10 @@ namespace Ring.Characters
         public const float DefenseToReductionDivisor = 500f;
 
         /// <summary>代码种子默认：速度到移速（格/秒）的换算系数。</summary>
-        public const float SpeedToCellsPerSecond = 0.03f;
+        public const float SpeedToCellsPerSecond = 0.2f;
+
+        /// <summary>玩家专属的伤害倍率：玩家攻击力 +10%（12-03 修订）。</summary>
+        public const float PlayerOutgoingDamageMultiplier = 1.10f;
 
         /// <summary>代码种子默认容差。</summary>
         public const float Tolerance = 0.0005f;

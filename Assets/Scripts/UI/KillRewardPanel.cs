@@ -212,7 +212,8 @@ namespace Ring.UI
                 new Vector2(390f, 78f), OnConfirm, 32);
             confirmLabel = confirmButton.GetComponentInChildren<Text>();
 
-            Button healButton = UiBuilder.CreateButton(root, "放弃替换 · 回复至 100%",
+            Button healButton = UiBuilder.CreateButton(root,
+                string.IsNullOrEmpty(offer.HealLabel) ? "放弃替换 · 回复至 100%" : offer.HealLabel,
                 new Vector2(0.5f, 0.5f), new Vector2(230f, -215f),
                 new Vector2(470f, 78f), OnHeal, 30);
             healButton.GetComponent<Image>().color = new Color(0.24f, 0.34f, 0.28f, 1f);
@@ -222,7 +223,9 @@ namespace Ring.UI
                 new Vector2(560f, 66f), OnTrack, 26);
 
             UiBuilder.CreateText(root, "Hint",
-                "时停中：选一张被击败者的牌替换自己的同槽位；不替换则恢复至满生命。",
+                string.IsNullOrEmpty(offer.HealHint)
+                    ? "时停中：五槽（含普攻）任选一张替换自己的同槽位；被夺方会从总池随机补一张。不替换则恢复至满生命。"
+                    : offer.HealHint,
                 22, new Color(0.65f, 0.67f, 0.7f, 1f), TextAnchor.MiddleCenter,
                 new Vector2(0.5f, 0.5f), new Vector2(0f, -400f), new Vector2(1400f, 50f));
         }

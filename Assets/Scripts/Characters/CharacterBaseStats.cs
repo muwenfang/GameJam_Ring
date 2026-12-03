@@ -192,6 +192,41 @@ namespace Ring.Characters
             return copy;
         }
 
+        /// <summary>
+        /// 12-03 规则：未集齐人设时，基础属性按所持特质占比加权。
+        /// 这是一份「运行时副本」：不写回资产，只供该角色混合后的数值读取。
+        /// 人设 / 中文名 / 普攻 / 闪避等身份信息保持本命人设原样。
+        /// </summary>
+        public CharacterBaseStats CreateRuntimeCopy()
+        {
+            CharacterBaseStats copy = Instantiate(this);
+            copy.name = name + "_Blended";
+            copy.hideFlags = HideFlags.DontSave;
+            return copy;
+        }
+
+        /// <summary>
+        /// 把按特质占比混合后的身体数值写进运行时副本（只由 CharacterInstance 调用）。
+        /// 生命/防御/速度等下限在这里统一夹紧，避免空特质或坏资产导致 0 血。
+        /// </summary>
+        public void ApplyBlendedValues(
+            float mixedMaxHealth,
+            float mixedDefense,
+            float mixedDamageReduction,
+            float mixedSpeed,
+            float mixedMoveSpeedCellsPerSecond,
+            float mixedJumpHeightCells,
+            float mixedAttackIntervalSeconds)
+        {
+            maxHealth = Mathf.Max(1f, mixedMaxHealth);
+            defense = Mathf.Max(0f, mixedDefense);
+            damageReduction = Mathf.Clamp01(mixedDamageReduction);
+            speed = Mathf.Max(0.01f, mixedSpeed);
+            moveSpeedCellsPerSecond = Mathf.Max(0.01f, mixedMoveSpeedCellsPerSecond);
+            jumpHeightCells = Mathf.Max(0.01f, mixedJumpHeightCells);
+            attackIntervalSeconds = Mathf.Max(0.05f, mixedAttackIntervalSeconds);
+        }
+
         /// <summary>收集本资产的配置问题。由 Editor 工具与运行时自检共用。</summary>
         public void CollectIssues(ValidationReport report)
         {

@@ -15,7 +15,7 @@ BUNDLES = [
         # (标签, 子目录, 前缀, 帧数)
         "groups": [
             ("Idle", "", "SteamMechanic_Idle_", 4),
-            ("Run", "", "SteamMechanic_Run_", 4),
+            ("Run", "", "SteamMechanic_Run_", 6),
             ("Attack", "", "SteamMechanic_Attack_", 4),
             ("Dodge", "", "SteamMechanic_Dodge_", 4),
             ("Jump", "", "SteamMechanic_Jump_", 4),

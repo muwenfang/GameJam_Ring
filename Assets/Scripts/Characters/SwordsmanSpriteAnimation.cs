@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using Ring.Flow;
 using UnityEngine;
 
 namespace Ring.Characters
@@ -65,8 +66,12 @@ namespace Ring.Characters
         [SerializeField] private float dashFeetOffsetPixels = 107f;
 
         [Header("显示尺寸")]
-        [Tooltip("整体缩放。0.75 时人物本体约 1.1 世界单位高，与其他人设的占位块量级接近。")]
-        [SerializeField, Min(0.01f)] private float visualScale = 0.75f;
+        [Tooltip("整体缩放。由 CharacterVisualFit 按统一身高反算：剑客待机 147px / PPU 100 → 0.9375。")]
+        [SerializeField, Min(0.01f)] private float visualScale =
+            CharacterVisualFit.ScaleFor(CharacterVisualFit.SwordsmanStandPixels, PixelsPerUnit);
+
+        [Tooltip("启用后在 Awake 重算 visualScale，保证与其他形象站姿同高。要手调缩放就关掉。")]
+        [SerializeField] private bool autoFitHeight = true;
 
         [Header("挥剑补帧（与 Swordsman_Attack.anim 保持一致）")]
         [Tooltip("蓄力帧在 Attack 序列中的下标。")]
@@ -131,6 +136,8 @@ namespace Ring.Characters
         private bool moving;
         private bool ready;
         private float runTimer;
+        /// <summary>父级角色实例；玩家跑速带手感倍率时，跑动循环按同倍率加快，避免滑步。</summary>
+        private CharacterInstance owner;
         private int runIndex;
 
         /// <summary>是否有单次动作（挥剑 / 突刺 / 闪避）正在播放，此时 Update 不接管帧。</summary>
@@ -183,6 +190,13 @@ namespace Ring.Characters
 
         private void Awake()
         {
+            if (autoFitHeight)
+            {
+                visualScale = CharacterVisualFit.ScaleFor(
+                    CharacterVisualFit.SwordsmanStandPixels, PixelsPerUnit);
+            }
+
+            owner = GetComponentInParent<CharacterInstance>();
             SetUp();
         }
 
@@ -206,7 +220,7 @@ namespace Ring.Characters
             }
 
             runTimer += Time.deltaTime;
-            float frameTime = 1f / Mathf.Max(0.1f, runFramesPerSecond);
+            float frameTime = 1f / Mathf.Max(0.1f, runFramesPerSecond * CombatTuning.RunAnimationScale(owner));
             while (runTimer >= frameTime)
             {
                 runTimer -= frameTime;

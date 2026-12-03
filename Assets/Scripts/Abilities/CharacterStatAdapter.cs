@@ -13,7 +13,7 @@ namespace Ring.Abilities
     /// </summary>
     public sealed class CharacterStatAdapter : IAbilityStats
     {
-        private readonly CharacterBaseStats source;
+        private CharacterBaseStats source;
         private readonly CharacterStatBlock fallback;
 
         public CharacterStatAdapter(CharacterBaseStats source)
@@ -32,6 +32,18 @@ namespace Ring.Abilities
         public CharacterBaseStats Source
         {
             get { return source; }
+        }
+
+        /// <summary>
+        /// 12-03 规则：未集齐人设时把数值来源切换到「按特质占比混合」的运行时副本。
+        /// 之后 AbilityRuntime 的派生计算会自动读到新数值，不需要重建运行时。
+        /// </summary>
+        public void SetSource(CharacterBaseStats value)
+        {
+            if (value != null)
+            {
+                source = value;
+            }
         }
 
         public PersonaId Persona

@@ -39,11 +39,12 @@ namespace Ring.Flow
     /// <summary>奖励面板上的一行：被击败者的一个能力槽。</summary>
     public readonly struct KillRewardCard
     {
-        public KillRewardCard(AbilitySlot slot, AbilityCard card, bool hasCard)
+        public KillRewardCard(AbilitySlot slot, AbilityCard card, bool hasCard, bool locked = false)
         {
             Slot = slot;
             Card = card;
             HasCard = hasCard;
+            Locked = locked;
         }
 
         public AbilitySlot Slot { get; }
@@ -53,12 +54,16 @@ namespace Ring.Flow
         /// <summary>该槽位在被击败者身上是否真的有牌。</summary>
         public bool HasCard { get; }
 
-        /// <summary>只有非普攻、且确实有牌的槽位可以被选来替换。</summary>
+        /// <summary>12-03 修订：集齐人设后该人设的牌会被锁定，不能再被换走。</summary>
+        public bool Locked { get; }
+
+        /// <summary>有牌就能选。12-03 四次修订：面板不再做任何锁定。</summary>
         public bool Selectable
         {
-            get { return HasCard && Slot != AbilitySlot.BasicAttack && Card.IsValid; }
+            get { return HasCard && Card.IsValid; }
         }
 
+        /// <summary>行文案：人设 + 简单描述（技能名），如「剑客·本我 突进斩」。</summary>
         public string Describe()
         {
             if (!HasCard)
@@ -66,8 +71,34 @@ namespace Ring.Flow
                 return Slot.ToDisplayName() + "：空";
             }
 
-            return Slot.ToDisplayName() + "：" + Card.ToDisplayName()
-                + (Slot == AbilitySlot.BasicAttack ? "（普攻，不可替换）" : string.Empty);
+            AbilityDefinition definition = Card.Definition;
+            if (definition != null)
+            {
+                string display = definition.ToDisplayName();
+                if (!string.IsNullOrEmpty(display))
+                {
+                    string summary = definition.Description;
+                    if (!string.IsNullOrEmpty(summary))
+                    {
+                        int cut = summary.IndexOfAny(new[] { '；', '。', ';' });
+                        if (cut > 0)
+                        {
+                            summary = summary.Substring(0, cut);
+                        }
+
+                        if (summary.Length > 20)
+                        {
+                            summary = summary.Substring(0, 20) + "…";
+                        }
+
+                        display += " — " + summary;
+                    }
+
+                    return display;
+                }
+            }
+
+            return Slot.ToDisplayName() + "：" + Card.ToDisplayName();
         }
     }
 
@@ -119,6 +150,12 @@ namespace Ring.Flow
         public string LabelA { get; set; }
 
         public string LabelB { get; set; }
+
+        /// <summary>回血按钮文案。收集阶段玩家回满、淘汰赛回 20%，由 GameFlow 按阶段设置。</summary>
+        public string HealLabel { get; set; }
+
+        /// <summary>回血说明，随阶段变化（满生命 / 20%）。</summary>
+        public string HealHint { get; set; }
 
         /// <summary>不选时（超时 / AI 决策 / 无人操作）走哪一项。</summary>
         public KillRewardChoice DefaultChoice { get; set; }

@@ -17,7 +17,7 @@ BUNDLES = [
 # 剪辑名 -> 期望帧名（顺序）
 EXPECT = {
     "SteamMechanic_Idle": ["SteamMechanic_Idle_%02d" % i for i in range(4)],
-    "SteamMechanic_Run": ["SteamMechanic_Dodge_%02d" % i for i in range(4)],
+    "SteamMechanic_Run": ["SteamMechanic_Run_%02d" % i for i in range(6)],
     "SteamMechanic_Attack": ["SteamMechanic_Attack_%02d" % i for i in range(4)],
     "SteamMechanic_Id": ["SteamMechanic_Id_%02d" % i for i in range(4)],
     "SteamMechanic_Ego": ["SteamMechanic_Ego_%02d" % i for i in range(4)],

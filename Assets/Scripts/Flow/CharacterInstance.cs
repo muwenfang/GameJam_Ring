@@ -22,6 +22,13 @@ namespace Ring.Flow
         [SerializeField] private int participantId;
         [SerializeField] private bool isPlayer;
         [SerializeField] private PersonaId persona = PersonaId.Swordsman;
+        [Tooltip("玩家头顶显示倒三角标记（区分玩家与人机/复制体）；只对 isPlayer 生效。")]
+        [SerializeField] private bool showPlayerMarker = true;
+        [Tooltip("人机头顶显示「敌人 N」白字标记；只对非玩家生效，编号由 MatchSpawner 分配。")]
+        [SerializeField] private bool showEnemyMarker = true;
+
+        /// <summary>人机序号（1、2、3…），0 表示还没分配，不显示标记。</summary>
+        private int enemyNumber;
 
         /// <summary>临时技能形象：未集齐完整人设时，使用某人设技能期间临时切到那个人设。</summary>
         private bool skillVisualActive;
@@ -50,6 +57,21 @@ namespace Ring.Flow
         private float nextSnapshotTime;
         private CombatBody body;
 
+        /// <summary>本命人设的数值资产（身份 / 平A / 闪避来源，不参与混合改写）。</summary>
+        private CharacterBaseStats identityStats;
+
+        /// <summary>按所持特质占比混合后的运行时数值副本（未集齐时才生效）。</summary>
+        private CharacterBaseStats blendedStats;
+
+        private CharacterStatAdapter statAdapter;
+
+        /// <summary>五个人设的数值总表，混合时按 PersonaId 反查其它人设。</summary>
+        private CharacterRoster roster;
+
+        /// <summary>B12 复制体倍率：在混合值之上再乘，1 表示本体。</summary>
+        private float healthMultiplier = 1f;
+        private float defenseMultiplier = 1f;
+
         /// <summary>死亡事件（只触发一次）。</summary>
         public event Action<CharacterInstance> Died;
 
@@ -66,8 +88,23 @@ namespace Ring.Flow
             get { return isPlayer; }
         }
 
+        /// <summary>人机序号（1 起）；0 = 未分配 / 玩家。复制体继承本体的序号。</summary>
+        public int EnemyNumber
+        {
+            get { return enemyNumber; }
+        }
+
         /// <summary>基础数值资产（生命、防御、移速等的来源）。</summary>
         public CharacterBaseStats Stats { get; private set; }
+
+        /// <summary>
+        /// 12-03 规则：未集齐人设时按所持特质占比混合后的运行时数值；
+        /// 集齐时等于完整人设的数值。供 HUD / 调试读取，不要在外部改写。
+        /// </summary>
+        public CharacterBaseStats BlendedStats
+        {
+            get { return blendedStats; }
+        }
 
         /// <summary>钟声系统的参与者视图（手上有什么牌都在这里）。</summary>
         public BellParticipant Participant { get; private set; }
@@ -662,14 +699,28 @@ namespace Ring.Flow
         }
 
         /// <summary>由生成器调用：绑定 id、数值资产与是否玩家。</summary>
-        public void Initialize(int id, CharacterBaseStats stats, bool player)
+        /// <param name="ownerRoster">五人设总表；提供后未集齐时才能按特质占比混合其它人设的数值。</param>
+        /// <param name="cloneHealthMultiplier">B12 复制体生命倍率，混合后再乘；本体为 1。</param>
+        /// <param name="cloneDefenseMultiplier">B12 复制体防御倍率，混合后再乘；本体为 1。</param>
+        public void Initialize(
+            int id,
+            CharacterBaseStats stats,
+            bool player,
+            CharacterRoster ownerRoster = null,
+            float cloneHealthMultiplier = 1f,
+            float cloneDefenseMultiplier = 1f)
         {
             participantId = id;
             Stats = stats;
+            identityStats = stats;
+            roster = ownerRoster;
+            healthMultiplier = Mathf.Max(0.05f, cloneHealthMultiplier);
+            defenseMultiplier = Mathf.Max(0f, cloneDefenseMultiplier);
             isPlayer = player;
             persona = stats != null ? stats.Persona : PersonaId.Swordsman;
             deathRaised = false;
 
+            blendedStats = stats != null ? stats.CreateRuntimeCopy() : null;
             maxHealth = stats != null ? stats.MaxHealth : 100f;
             currentHealth = maxHealth;
 
@@ -679,11 +730,18 @@ namespace Ring.Flow
 
             loadout = new AbilityLoadout();
             loadout.TryAdd(new AbilityCard(persona, AbilitySlot.BasicAttack), out _);
-            abilities = new AbilityRuntime(loadout, new CharacterStatAdapter(stats));
+            statAdapter = new CharacterStatAdapter(blendedStats != null ? blendedStats : stats);
+            abilities = new AbilityRuntime(loadout, statAdapter);
             abilities.SetHealth(currentHealth, maxHealth);
             abilities.ExternalStats = combat;
             combat.OwnerId = id;
             combat.Reset();
+
+            // 12-03 修订：玩家攻击力 +10%（常驻倍率，不随状态过期）。
+            if (isPlayer)
+            {
+                combat.Status.BaseDamageDealtMultiplier = CharacterBalance.PlayerOutgoingDamageMultiplier;
+            }
             snapshots.Clear();
             combatTime = 0f;
             invulnerableUntil = 0f;
@@ -758,10 +816,11 @@ namespace Ring.Flow
             }
 
             request.TargetId = participantId;
+            CharacterBaseStats baseStats = blendedStats != null ? blendedStats : Stats;
 
             if (abilities == null)
             {
-                float plain = Stats != null ? Stats.MitigateDamage(request.RawDamage) : request.RawDamage;
+                float plain = baseStats != null ? baseStats.MitigateDamage(request.RawDamage) : request.RawDamage;
                 result.HealthDamage = Mathf.Max(0f, plain);
                 currentHealth = Mathf.Max(0f, currentHealth - result.HealthDamage);
                 RaiseHealthChanged();
@@ -778,8 +837,8 @@ namespace Ring.Flow
 
             // 资产里的 DamageReduction 只是「基础防御」的预换算值；防御被增益/削防改动后，
             // 这里按同一策略重算，并把只来自增益的额外减伤保留下来，避免重复计算。
-            float baseReduction = Stats != null
-                ? CharacterBalance.ReductionFor(Persona, Stats.Defense)
+            float baseReduction = baseStats != null
+                ? CharacterBalance.ReductionFor(Persona, baseStats.Defense)
                 : 0f;
             float defenseReduction = CharacterBalance.ReductionFor(Persona, derived.Defense);
             float damageReduction = Mathf.Clamp01(
@@ -1207,22 +1266,134 @@ namespace Ring.Flow
                 Debug.LogWarning("[" + DisplayName + "] 有 " + rejected.Count + " 张卡放不进能力槽：" + builder, this);
             }
 
+            RefreshBaseStats();
+
+            // 特质/技能变化或集齐切换都可能改变生命上限：按原血量比例同步。
+            float nextMax = Mathf.Max(1f, blendedStats != null
+                ? blendedStats.MaxHealth
+                : (Stats != null ? Stats.MaxHealth : 100f));
+            if (!Mathf.Approximately(nextMax, maxHealth))
+            {
+                float ratio = maxHealth > 0f ? currentHealth / maxHealth : 1f;
+                maxHealth = nextMax;
+                currentHealth = Mathf.Clamp(ratio * maxHealth, 1f, maxHealth);
+            }
+
             if (abilities != null)
             {
-                // 热重载/特质可能改变最大生命：按原血量比例同步，避免出现当前血量大于上限。
-                float nextMax = Mathf.Max(1f, abilities.MaxHealth);
-                if (!Mathf.Approximately(nextMax, maxHealth))
-                {
-                    float ratio = maxHealth > 0f ? currentHealth / maxHealth : 1f;
-                    maxHealth = nextMax;
-                    currentHealth = Mathf.Clamp(ratio * maxHealth, 1f, maxHealth);
-                }
-
+                // 能力运行时缓存了 maxHealthOverride；不重新 SetHealth 会一直用旧的生命上限。
+                abilities.SetHealth(currentHealth, maxHealth);
                 abilities.NotifyHealth(currentHealth);
             }
 
             // 特质可能刚被夺取/重新分配：形象跟着「特质所属人设」走，这里统一刷新。
             BuildVisual();
+        }
+
+        /// <summary>
+        /// 12-03 规则：未集齐人设时，基础属性 = 所持各人设特质的数量占比加权和。
+        /// 集齐完整人设（B13 四格）时改用完整人设的原值；没有特质时回退本命人设。
+        /// 只改数值，不改身份 / 形象 / 普攻。
+        /// </summary>
+        private void RefreshBaseStats()
+        {
+            if (blendedStats == null || Participant == null)
+            {
+                return;
+            }
+
+            CharacterBaseStats identity = identityStats != null ? identityStats : Stats;
+            PersonaId fallbackPersona = identity != null ? identity.Persona : persona;
+            CharacterStatBlock fallback = identity != null
+                ? ToStatBlock(identity)
+                : CharacterStatBlock.FromDocument(fallbackPersona);
+
+            var blocks = new List<CharacterStatBlock>(PersonaIds.Count);
+            var weights = new List<float>(PersonaIds.Count);
+
+            if (Participant.HasCompleteSet)
+            {
+                CharacterBaseStats completed = ResolvePersonaStats(Participant.CompletedPersona);
+                if (completed != null)
+                {
+                    blocks.Add(ToStatBlock(completed));
+                    weights.Add(1f);
+                }
+            }
+            else
+            {
+                IReadOnlyList<TraitCard> traits = Participant.Traits;
+                for (int i = 0; i < traits.Count; i++)
+                {
+                    CharacterBaseStats source = ResolvePersonaStats(traits[i].Persona);
+                    if (source == null)
+                    {
+                        continue;
+                    }
+
+                    blocks.Add(ToStatBlock(source));
+                    weights.Add(1f);
+                }
+            }
+
+            if (blocks.Count == 0)
+            {
+                blocks.Add(fallback);
+                weights.Add(1f);
+            }
+
+            CharacterStatBlock mixed = CharacterStatBlock.Blend(blocks, weights, fallback);
+            float mixedDefense = mixed.Defense * defenseMultiplier;
+            float mixedReduction = mixed.DamageReduction;
+            if (!Mathf.Approximately(defenseMultiplier, 1f))
+            {
+                // 复制体防御打折后减伤要按折扣后的防御重算，不能沿用本体的折算值。
+                mixedReduction = CharacterBalance.ReductionFor(mixed.Persona, mixedDefense);
+            }
+
+            blendedStats.ApplyBlendedValues(
+                mixed.MaxHealth * healthMultiplier,
+                mixedDefense,
+                mixedReduction,
+                mixed.Speed,
+                mixed.MoveSpeedCellsPerSecond,
+                mixed.JumpHeightCells,
+                mixed.AttackIntervalSeconds);
+
+            if (statAdapter != null)
+            {
+                statAdapter.SetSource(blendedStats);
+            }
+        }
+
+        /// <summary>按人设反查数值资产：优先总表，其次本命人设自己的资产。</summary>
+        private CharacterBaseStats ResolvePersonaStats(PersonaId target)
+        {
+            CharacterBaseStats found;
+            if (roster != null && roster.TryGet(target, out found) && found != null)
+            {
+                return found;
+            }
+
+            if (identityStats != null && identityStats.Persona == target)
+            {
+                return identityStats;
+            }
+
+            return null;
+        }
+
+        private static CharacterStatBlock ToStatBlock(CharacterBaseStats stats)
+        {
+            return new CharacterStatBlock(
+                stats.Persona,
+                stats.MaxHealth,
+                stats.Defense,
+                stats.DamageReduction,
+                stats.Speed,
+                stats.MoveSpeedCellsPerSecond,
+                stats.JumpHeightCells,
+                stats.AttackIntervalSeconds);
         }
 
         /// <summary>发放本命普攻卡（普攻不属于钟声卡池，生成时直接给）。</summary>
@@ -1431,6 +1602,68 @@ namespace Ring.Flow
             RefreshVisualAnimation(go, target);
             builtSkin = target;
             visualBuilt = true;
+
+            // 头顶标记要等 Visual 建好之后再挂：PlayerMarker 建子物体、载入 Sprite 都依赖 Visual 已就位。
+            RefreshMarker();
+        }
+
+        /// <summary>
+        /// 由 MatchSpawner 在开局统一编号：非玩家按出场顺序拿 1、2、3…。
+        /// 复制体由 SpawnClone 直接继承本体序号。
+        /// </summary>
+        public void SetEnemyNumber(int number)
+        {
+            enemyNumber = Mathf.Max(0, number);
+            RefreshMarker();
+        }
+
+        /// <summary>
+        /// 头顶标记：玩家挂倒三角（<see cref="PlayerMarker"/>），人机挂「敌人 N」白字（<see cref="EnemyMarker"/>），
+        /// 两者共用同一高度。形象重建 / 身份变化（PromoteToPlayer）后调用一次，让标记重新抓引用。
+        /// </summary>
+        private void RefreshMarker()
+        {
+            bool wantPlayer = isPlayer && showPlayerMarker;
+            bool wantEnemy = !isPlayer && showEnemyMarker && enemyNumber > 0;
+
+            PlayerMarker playerMarker = GetComponent<PlayerMarker>();
+            if (!wantPlayer)
+            {
+                if (playerMarker != null)
+                {
+                    playerMarker.enabled = false;
+                }
+            }
+            else
+            {
+                if (playerMarker == null)
+                {
+                    playerMarker = gameObject.AddComponent<PlayerMarker>();
+                }
+
+                playerMarker.enabled = true;
+                playerMarker.Rebind();
+            }
+
+            EnemyMarker enemyMarker = GetComponent<EnemyMarker>();
+            if (!wantEnemy)
+            {
+                if (enemyMarker != null)
+                {
+                    enemyMarker.enabled = false;
+                }
+            }
+            else
+            {
+                if (enemyMarker == null)
+                {
+                    enemyMarker = gameObject.AddComponent<EnemyMarker>();
+                }
+
+                enemyMarker.enabled = true;
+                enemyMarker.Configure(enemyNumber);
+                enemyMarker.Rebind();
+            }
         }
 
         /// <summary>

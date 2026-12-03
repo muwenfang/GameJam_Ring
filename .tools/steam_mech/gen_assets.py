@@ -166,8 +166,8 @@ BUNDLES = [
         "SteamMechanic", False, "SteamMechanic_", 310, "steammech-2026-12-02",
         [
             ("SteamMechanic_Idle", frames("SteamMechanic_", "Idle", 4), 5, True),
-            # 素材没有跑动帧：用 4 张踏步/侧移的 Dodge 帧当步频，免得移动时整个人是「滑」的
-            ("SteamMechanic_Run", frames("SteamMechanic_", "Dodge", 4), 10, True),
+            # 12-03：Run 6 帧已重裁到 460×512 / PPU 310，不再借 Dodge 踏步帧
+            ("SteamMechanic_Run", frames("SteamMechanic_", "Run", 6), 12, True),
             ("SteamMechanic_Attack", frames("SteamMechanic_", "Attack", 4), 10, False),
             ("SteamMechanic_Id", frames("SteamMechanic_", "Id", 4), 10, False),
             ("SteamMechanic_Ego", frames("SteamMechanic_", "Ego", 4), 8, False),

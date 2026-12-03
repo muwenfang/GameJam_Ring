@@ -271,6 +271,20 @@ namespace Ring.Flow
                 return false;
             }
 
+            // 头顶「敌人 N」编号：等玩家确定之后统一分配，避免 PromoteToPlayer 退化成玩家后
+            // 留出一个空号（否则第一个 AI 会顶着「敌人 2」）。
+            int enemyNo = 0;
+            for (int i = 0; i < instances.Count; i++)
+            {
+                CharacterInstance character = instances[i];
+                if (character == null || character.IsPlayer)
+                {
+                    continue;
+                }
+
+                character.SetEnemyNumber(++enemyNo);
+            }
+
             // 文档 [005]：开局随机分配特质、技能（位置 / 区域由 GameFlow 随后 ApplyPlan 决定）。
             bell.Runtime.DealInitialCards();
             RefreshLoadouts();
@@ -475,12 +489,19 @@ namespace Ring.Flow
             go.transform.SetParent(transform, false);
             go.transform.position = source.transform.position + Vector3.right * 0.6f;
 
-            CharacterBaseStats scaled = source.Stats.CreateCloneStats(
-                BellClone.DefaultHealthMultiplier, BellClone.DefaultDefenseMultiplier);
-
             CharacterInstance clone = go.AddComponent<CharacterInstance>();
-            clone.Initialize(cloneId, scaled, false);
+            // 数值在 CharacterInstance 内部按「所持特质占比」混合后再乘复制体倍率；
+            // 不能在这里预先 CreateCloneStats，否则 RefreshLoadout 会用混合值覆盖掉八折。
+            clone.Initialize(
+                cloneId,
+                source.Stats,
+                false,
+                roster,
+                BellClone.DefaultHealthMultiplier,
+                BellClone.DefaultDefenseMultiplier);
             go.name = "复制体_" + source.DisplayName;
+            // 复制体与本体的敌人编号一致：它在语义上就是同一个敌人，不该另起一个号。
+            clone.SetEnemyNumber(source.EnemyNumber);
             if (clone.Participant != null)
             {
                 clone.Participant.DisplayName = BellClone.DisplayNameOf(source.DisplayName);
@@ -990,7 +1011,7 @@ namespace Ring.Flow
                 0f);
 
             CharacterInstance instance = go.AddComponent<CharacterInstance>();
-            instance.Initialize(index, stats, isPlayer);
+            instance.Initialize(index, stats, isPlayer, roster);
 
             // 玩家和 AI 共用同一个运动体：AI 后续接决策时只需要写移动输入。
             go.AddComponent<CombatBody>();

@@ -11,7 +11,8 @@ namespace Ring.Flow
     ///
     /// 它做三件事：
     /// 1）收集人设阶段——每隔一段时间优先给玩家补一张缺牌，让玩家集齐并触发 B9；
-    /// 2）淘汰赛阶段——每隔一段时间处决一个人机，直到只剩玩家（胜利）；
+    /// 2）淘汰赛阶段——可选：每隔一段时间处决一个人机（autoExecuteOpponents，默认关闭）。
+    ///    接入真实 AI 战斗后应由战斗自然淘汰；打开它只适合无战斗的纯流程演示。
     /// 3）调试键——K 处决玩家、L 处决一个人机。
     ///
     /// 为什么要优先给玩家补牌：B14 要求「集齐完整人设 + 只剩最后一人」才判胜，
@@ -45,8 +46,12 @@ namespace Ring.Flow
 
         [Header("淘汰赛阶段")]
         [SerializeField]
-        [Tooltip("每隔多少秒处决一个人机。")]
+        [Tooltip("每隔多少秒处决一个人机（仅在 autoExecuteOpponents 打开时生效）。")]
         private float executionIntervalSeconds = 5f;
+
+        [SerializeField]
+        [Tooltip("淘汰赛阶段是否每隔 executionIntervalSeconds 自动处决一个人机来推进演示。接入真实 AI 战斗后应关闭，否则人机会在玩家开打前被逐个杀掉。")]
+        private bool autoExecuteOpponents;
 
         [Header("调试键")]
         [SerializeField]
@@ -121,7 +126,7 @@ namespace Ring.Flow
                     GiftOneCard();
                 }
             }
-            else if (timer >= executionIntervalSeconds)
+            else if (autoExecuteOpponents && timer >= executionIntervalSeconds)
             {
                 timer = 0f;
                 ExecuteOneOpponent();

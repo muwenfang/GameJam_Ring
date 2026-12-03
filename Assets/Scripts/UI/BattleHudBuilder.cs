@@ -28,6 +28,13 @@ namespace Ring.UI
         private const float BadgeSize = 112f;
 
         /// <summary>
+        /// 倒计时底牌顶部的阶段标签：字号 14、高 20，贴在底牌顶部内缘。
+        /// 底牌 112 高、数字 56 号垂直居中（约占 23.5..88.5），标签占 2..22，刚好不压数字。
+        /// </summary>
+        private const int PhaseLabelFontSize = 14;
+        private const float PhaseLabelHeight = 20f;
+
+        /// <summary>
         /// 地图机制说明那一行：字号 15、宽 230、两行高，贴在「回合」下面 4 像素。
         /// 宽度刻意压到中间空带（1920 下约 845..1075）以内，折行也不会压到两侧技能槽的虚线框。
         /// </summary>
@@ -261,6 +268,16 @@ namespace Ring.UI
                 badge, "BellValue", "30", 56, new Color(0.10f, 0.14f, 0.22f, 1f), TextAnchor.MiddleCenter,
                 Vector2.zero, Vector2.one, new Vector2(0.5f, 0.5f), Vector2.zero, Vector2.zero, false);
 
+            // 阶段标签：贴在底牌顶部内缘（数字 56 号居中，顶部 22 像素是空的）。
+            // 文案与颜色由 BattleHud.RefreshPhase 按 MatchState 改写：收集人设=深绿字，淘汰赛=白字 + 红底。
+            Text phaseLabel = CreateText(
+                badge, "PhaseLabel", "收集人设", PhaseLabelFontSize,
+                new Color(0.16f, 0.42f, 0.30f, 1f), TextAnchor.UpperCenter,
+                new Vector2(0f, 1f), new Vector2(1f, 1f), new Vector2(0.5f, 1f),
+                new Vector2(0f, -2f), new Vector2(-8f, PhaseLabelHeight));
+
+            phaseLabel.fontStyle = FontStyle.Bold;
+
             Text roundValue = CreateText(
                 center, "RoundValue", "回合 1 / 3", 22, new Color(0.9f, 0.92f, 0.96f, 1f), TextAnchor.UpperCenter,
                 new Vector2(0.5f, 1f), new Vector2(0.5f, 1f), new Vector2(0.5f, 1f),
@@ -277,6 +294,7 @@ namespace Ring.UI
             parts.bellBadgeBorder = badgeBorderImage;
             parts.bellValue = bellValue;
             parts.roundValue = roundValue;
+            parts.phaseLabel = phaseLabel;
             parts.mapInfo = mapInfo;
         }
 

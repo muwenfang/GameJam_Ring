@@ -130,9 +130,39 @@ namespace Ring.Bells
             return true;
         }
 
+        /// <summary>取走池中指定的一张特质卡（替换面板按人设指定，不是取第一张）。</summary>
+        public bool TryTakeTrait(TraitCard card, out TraitCard taken)
+        {
+            int index = traits.IndexOf(card);
+            if (index < 0)
+            {
+                taken = default;
+                return false;
+            }
+
+            taken = traits[index];
+            traits.RemoveAt(index);
+            return true;
+        }
+
         public bool TryTakeSkill(out SkillCard card)
         {
             return TryTakeSkillAt(0, out card);
+        }
+
+        /// <summary>取走池中指定的一张技能卡（按人设 + 档位匹配）。</summary>
+        public bool TryTakeSkill(SkillCard card, out SkillCard taken)
+        {
+            int index = skills.IndexOf(card);
+            if (index < 0)
+            {
+                taken = default;
+                return false;
+            }
+
+            taken = skills[index];
+            skills.RemoveAt(index);
+            return true;
         }
 
         public bool TryTakeSkillAt(int index, out SkillCard card)
@@ -156,6 +186,24 @@ namespace Ring.Bells
         {
             if (winner == null)
             {
+                return false;
+            }
+
+            // 12-03 修订：已集齐人设者取技能会在 RefreshLoadouts 时顶掉完整套的同档技能，
+            // 因此只能取特质；没有可拿的特质就按「放弃取牌」处理。
+            if (BellCards.HasCompleteSet(winner.Traits, winner.Skills))
+            {
+                TraitCard lockedTrait;
+                if (TryTakeTrait(out lockedTrait))
+                {
+                    if (winner.AddTrait(lockedTrait))
+                    {
+                        return true;
+                    }
+
+                    AddTrait(lockedTrait);
+                }
+
                 return false;
             }
 

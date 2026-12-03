@@ -1,8 +1,27 @@
+using System;
 using Ring.Inputs;
 using UnityEngine;
 
 namespace Ring.Maps
 {
+    /// <summary>
+    /// 地面这一层「画不画贴图」的策略。
+    ///
+    /// 2026-12-03 定案：不再由人手工勾开关，而是**按图自动判定**，六张图零操作即正确：
+    /// - <see cref="Auto"/>：Ground 节点上挂了「单格地面 tile」（竹林 / 竞技场 / 钟塔 / 洞穴）
+    ///   → 按 Tiled 平铺整条 25 格；没挂（蒸汽只有井盖道具、丛林干脆没有 Ground 素材）
+    ///   → 只保留 BoxCollider2D，视觉地面交给背景图。蒸汽与丛林本来就是这种结构。
+    /// - <see cref="ColliderOnly"/>：强制不画（逃生阀，正常情况不要用）。
+    /// </summary>
+    public enum GroundVisualMode
+    {
+        /// <summary>有单格地面 tile 就平铺，没有就只做碰撞。</summary>
+        Auto = 0,
+
+        /// <summary>强制只做碰撞，任何地面贴图都不画。</summary>
+        ColliderOnly = 1,
+    }
+
     /// <summary>
     /// 一张地图的「可玩场地」几何快照：背景图在世界里的矩形 + 25×12 格坐标换算 + 地面顶面。
     ///
@@ -158,6 +177,7 @@ namespace Ring.Maps
             float designRows,
             float groundRows,
             Vector2 fallbackSpriteSize,
+            GroundVisualMode groundVisual,
             out MapStage stage)
         {
             stage = default(MapStage);
@@ -231,12 +251,8 @@ namespace Ring.Maps
                 0f);
 
             // 地面：设计空间里就是「最底 bandRows 行、整宽」的一条。
-            // 缩放保持 1，碰撞体直接用设计单位（25 × 1），世界尺寸再由根节点缩放得到。
-            // 地面 SpriteRenderer 默认禁用（视觉地面已画在背景里），若要显示平铺砖可自行启用。
-            groundRoot.localScale = Vector3.one;
-            groundRoot.localPosition = new Vector3(columns * 0.5f, bandRows * 0.5f, 0f);
-            groundCollider.size = new Vector2(columns, bandRows);
-            groundCollider.offset = Vector2.zero;
+            // 贴图去留由 GroundVisualMode.Auto 按素材自动判定（见 ApplyGroundBand）。
+            ApplyGroundBand(groundRoot, groundCollider, columns, bandRows, groundVisual);
 
             stage = new MapStage
             {
@@ -256,6 +272,156 @@ namespace Ring.Maps
             };
 
             return true;
+        }
+
+        /// <summary>
+        /// 把地面节点摆到「最底 bandRows 行、整宽」，并按 <paramref name="mode"/> 决定贴图。
+        ///
+        /// **六张图零手工接线**（2026-12-03）：
+        /// - Ground 上挂了单格地面 tile（竹林 `ink_ground_night`、竞技场 `arena_sand_ground`、
+        ///   钟塔 `clock_ground`、洞穴 `cave_ground_wet`）→ 这些图的背景里**没有画地面**
+        ///   （竹林底部全黑竹子、钟塔是纯墙、洞穴只有远景石笋），必须真的铺一条地板出来，
+        ///   于是用 SpriteRenderer 的 Tiled 模式按 `columns × bandRows` 平铺；
+        /// - Ground 上没有地面 tile（蒸汽的 Ground/ 只有井盖与预警道具；丛林没有 Ground 目录）
+        ///   → 只保留 BoxCollider2D，视觉地面本来就画在背景图里（蒸汽砖地、丛林草地石砖）。
+        ///
+        /// 判据只认素材事实，不认「谁点了哪个菜单」：`IsGroundTile()` 排除井盖/预警与整张背景图，
+        /// `SupportsTiling()` 保证 sprite 是 FullRect 且未进图集（Tiled 的硬前提，
+        /// Tight 网格会被 Unity 静默退回 Simple → 一格拉满）。
+        /// </summary>
+        private static void ApplyGroundBand(Transform groundRoot, BoxCollider2D box,
+            float columns, float bandRows, GroundVisualMode mode)
+        {
+            groundRoot.localScale = Vector3.one;
+            groundRoot.localPosition = new Vector3(columns * 0.5f, bandRows * 0.5f, 0f);
+            box.size = new Vector2(columns, bandRows);
+            box.offset = Vector2.zero;
+
+            var renderer = groundRoot.GetComponent<SpriteRenderer>();
+            Sprite tile = renderer != null ? renderer.sprite : null;
+
+            bool wantTiles = mode == GroundVisualMode.Auto
+                             && renderer != null
+                             && IsGroundTile(tile, bandRows)
+                             && SupportsTiling(tile);
+
+            if (!wantTiles)
+            {
+                if (mode == GroundVisualMode.Auto && tile != null && !SupportsTiling(tile))
+                {
+                    WarnOnce("[地图] " + tile.name + " 不是 FullRect 网格或已被打进图集，Tiled 平铺会被 Unity 静默忽略，"
+                             + "该图地面改为只做碰撞。把贴图的 Mesh Type 改成 Full Rect（并移出图集）即可自动铺上。");
+                }
+
+                // 只做碰撞：关掉地面节点自身与它下面所有纯视觉 sprite，
+                // 兼容旧场景「贴图挂在 Ground_地面25格 子物体上」的结构，避免漏关一格贴图。
+                // 带 MonoBehaviour 的子物体（机制道具，例如井盖）不动，它们的显隐由机制脚本负责。
+                DisableGroundVisuals(groundRoot, false);
+                return;
+            }
+
+            // 铺之前先把旧结构里挂在子物体上的重复贴图关掉，避免「背景 + 子物体 + 本层」叠三层。
+            DisableGroundVisuals(groundRoot, true);
+
+            // 必须先切模式再写 size：Simple 模式下 size 会被忽略。
+            renderer.enabled = true;
+            renderer.drawMode = SpriteDrawMode.Tiled;
+            renderer.tileMode = SpriteTileMode.Continuous;
+            renderer.size = new Vector2(columns, bandRows);
+        }
+
+        /// <summary>
+        /// 这张 sprite 能不能当「地面条带」用：
+        /// - 必须是「一行高」的贴图（单格 tile 1×1 或整条地面 25×1），整张背景图（25×12）直接否掉；
+        /// - 名字里带 manhole / warn 的是蒸汽井盖与预警道具，铺成地板会变成一排井盖。
+        /// </summary>
+        public static bool IsGroundTile(Sprite sprite, float bandRows)
+        {
+            if (sprite == null)
+            {
+                return false;
+            }
+
+            string name = sprite.name ?? string.Empty;
+            if (name.IndexOf("manhole", StringComparison.OrdinalIgnoreCase) >= 0
+                || name.IndexOf("warn", StringComparison.OrdinalIgnoreCase) >= 0)
+            {
+                return false;
+            }
+
+            Vector2 size = sprite.bounds.size;
+            return size.y > 0.0001f && size.y <= bandRows * 1.5f;
+        }
+
+        /// <summary>同一条警告只打一次，避免 Fit 每次 OnEnable / 改窗口比例都刷屏。</summary>
+        private static readonly System.Collections.Generic.HashSet<string> WarnedKeys =
+            new System.Collections.Generic.HashSet<string>();
+
+        private static void WarnOnce(string message)
+        {
+            if (WarnedKeys.Add(message))
+            {
+                Debug.LogWarning(message);
+            }
+        }
+
+        /// <summary>
+        /// 关掉地面层上的纯视觉 sprite。
+        /// <paramref name="keepRootRenderer"/> = true 时保留地面节点自身的 SpriteRenderer（平铺时用），
+        /// 只清子物体上的残留贴图；false 时连自身一起关。
+        /// 带 MonoBehaviour 的子物体视为机制道具（井盖、预警图等），不在这里关，
+        /// 否则会连带把 SteamMechanic 之类生成的可见物件一起隐藏。
+        /// </summary>
+        private static void DisableGroundVisuals(Transform groundRoot, bool keepRootRenderer)
+        {
+            if (groundRoot == null)
+            {
+                return;
+            }
+
+            SpriteRenderer[] renderers = groundRoot.GetComponentsInChildren<SpriteRenderer>(true);
+            for (int i = 0; i < renderers.Length; i++)
+            {
+                SpriteRenderer r = renderers[i];
+                if (r == null || !r.enabled)
+                {
+                    continue;
+                }
+
+                bool isGroundItself = r.transform == groundRoot;
+                if (isGroundItself && keepRootRenderer)
+                {
+                    continue;
+                }
+
+                bool isMechanicProp = !isGroundItself && r.GetComponent<MonoBehaviour>() != null;
+                if (isMechanicProp)
+                {
+                    continue;
+                }
+
+                r.enabled = false;
+            }
+        }
+
+        /// <summary>
+        /// SpriteRenderer 的 Tiled 模式要求 sprite 是 FullRect 网格且未打进图集。
+        /// 运行时没有 meshType 接口，这里用「bounds 是否等于纹理矩形」反推：
+        /// FullRect 的 bounds == rect / PPU，Tight 会小于它。
+        /// </summary>
+        public static bool SupportsTiling(Sprite sprite)
+        {
+            if (sprite == null || sprite.packed || sprite.texture == null)
+            {
+                return false;
+            }
+
+            float ppu = Mathf.Max(sprite.pixelsPerUnit, 0.0001f);
+            Vector2 rect = new Vector2(sprite.rect.width / ppu, sprite.rect.height / ppu);
+            Vector2 bounds = sprite.bounds.size;
+            float tolerance = 0.01f * Mathf.Max(1f, Mathf.Max(rect.x, rect.y));
+            return Mathf.Abs(rect.x - bounds.x) <= tolerance
+                   && Mathf.Abs(rect.y - bounds.y) <= tolerance;
         }
 
         /// <summary>

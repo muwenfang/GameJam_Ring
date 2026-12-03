@@ -53,6 +53,9 @@ namespace Ring.UI
         public Text bellValue;
         public Text roundValue;
 
+        /// <summary>倒计时底牌顶部的阶段标签（收集人设 / 淘汰赛）；可不给，运行时按 buildPhaseLabelIfMissing 补建。</summary>
+        public Text phaseLabel;
+
         /// <summary>倒计时下方的「地图 · 机制」一行；可不给，运行时按 buildMapInfoIfMissing 补建。</summary>
         public Text mapInfo;
 
@@ -110,6 +113,11 @@ namespace Ring.UI
         private const string BellBadgeBorderName = "BellBadgeBorder";
         private const string BellValueName = "BellValue";
         private const string RoundValueName = "RoundValue";
+
+        // 阶段标签：手搭时叫 PhaseLabel（也认 PhaseBadge / StageLabel）。
+        private const string PhaseLabelName = "PhaseLabel";
+        private const string PhaseLabelAliasName = "PhaseBadge";
+        private const string PhaseLabelLabelAliasName = "StageLabel";
 
         // 地图机制说明：手搭时叫 MapInfo（也认 MapMechanic / MapInfoLabel）。
         private const string MapInfoName = "MapInfo";
@@ -185,6 +193,51 @@ namespace Ring.UI
         [SerializeField] private Image bellBadgeBorder;
         [SerializeField] private Text bellValue;
         [SerializeField] private Text roundValue;
+
+        [Header("阶段区分（收集人设 / 淘汰赛）")]
+        [SerializeField]
+        [Tooltip("倒计时底牌顶部的阶段标签。子物体名 PhaseLabel（也认 PhaseBadge / StageLabel）；"
+            + "留空时按名字找，找不到且 buildPhaseLabelIfMissing 打开就补建。")]
+        private Text phaseLabel;
+
+        [SerializeField]
+        [Tooltip("场景里没有 PhaseLabel 时运行时补建（挂在倒计时底牌顶部内缘，不挪动其它元素）。")]
+        private bool buildPhaseLabelIfMissing = true;
+
+        [SerializeField]
+        [Tooltip("收集阶段的标签文案。")]
+        private string collectPhaseText = "收集人设";
+
+        [SerializeField]
+        [Tooltip("淘汰赛的标签文案。")]
+        private string eliminationPhaseText = "淘汰赛";
+
+        [SerializeField]
+        [Tooltip("补建标签的字号；手搭的 Text 用自己的字号，不会被改。")]
+        private int phaseLabelFontSize = 14;
+
+        [SerializeField]
+        [Tooltip("补建标签的高度（贴在底牌顶部内缘）。")]
+        private float phaseLabelHeight = 20f;
+
+        [SerializeField] private Color collectPhaseTextColor = new Color(0.16f, 0.42f, 0.30f, 1f);
+        [SerializeField] private Color eliminationPhaseTextColor = new Color(1f, 0.93f, 0.90f, 1f);
+
+        [SerializeField]
+        [Tooltip("淘汰赛时倒计时底牌的底色（红底）。收集阶段用下面的 badgeFillColor。")]
+        private Color eliminationBadgeFillColor = new Color(0.72f, 0.16f, 0.14f, 1f);
+
+        [SerializeField]
+        [Tooltip("淘汰赛时底牌边框的颜色。")]
+        private Color eliminationBadgeBorderColor = new Color(0.42f, 0.08f, 0.07f, 1f);
+
+        [SerializeField]
+        [Tooltip("淘汰赛时倒计时数字的颜色（白字）。")]
+        private Color eliminationBadgeTextColor = new Color(1f, 1f, 1f, 1f);
+
+        [SerializeField]
+        [Tooltip("淘汰赛倒计时进入警告秒数时数字的颜色（红底上不能用 warnColor，会看不清）。")]
+        private Color eliminationWarnTextColor = new Color(1f, 0.86f, 0.42f, 1f);
 
         [Header("引用：地图机制说明（可留空，运行时补建）")]
         [SerializeField]
@@ -379,6 +432,9 @@ namespace Ring.UI
         private string lookSignature = string.Empty;
         private bool warnedNoFlow;
 
+        /// <summary>上一次刷新用的阶段；只在阶段切换时改底牌 / 标签的外观，不每帧刷 UI。</summary>
+        private MatchState phaseState = (MatchState)(-1);
+
         /// <summary>玩家当前血量比例（0~1），血条实际显示值（带追赶）。</summary>
         public float PlayerHealthFill
         {
@@ -398,6 +454,7 @@ namespace Ring.UI
             ResolveReferences();
             PrepareRows();
             PrepareMapInfo();
+            PreparePhaseLabel();
         }
 
         private void OnEnable()
@@ -533,6 +590,9 @@ namespace Ring.UI
             if (bellBadgeBorder == null) bellBadgeBorder = FindImage(BellBadgeBorderName);
             if (bellValue == null) bellValue = FindText(BellValueName);
             if (roundValue == null) roundValue = FindText(RoundValueName);
+            if (phaseLabel == null) phaseLabel = FindText(PhaseLabelName);
+            if (phaseLabel == null) phaseLabel = FindText(PhaseLabelAliasName);
+            if (phaseLabel == null) phaseLabel = FindText(PhaseLabelLabelAliasName);
             if (mapInfo == null) mapInfo = FindText(MapInfoName);
             if (mapInfo == null) mapInfo = FindText(MapInfoAliasName);
             if (mapInfo == null) mapInfo = FindText(MapInfoLabelAliasName);
@@ -1268,17 +1328,22 @@ namespace Ring.UI
             RefreshCooldowns(playerRow, player);
             RefreshCooldowns(opponentRow, opponent);
 
+            MatchState state = gameFlow != null ? gameFlow.State : MatchState.MainMenu;
+            bool elimination = state == MatchState.Elimination;
+            bool countdownPhase = state == MatchState.Collect || elimination;
+
+            // 阶段外观（底牌红底/浅底、标签文案）只在阶段切换时刷一次，不在每帧里改颜色。
+            // 放在 bellValue 判空之前：即使这套 HUD 没有倒计时数字，阶段标识也要能切。
+            RefreshPhase(state);
+
             if (bellValue == null)
             {
                 return;
             }
 
             BellSystem bells = gameFlow != null ? gameFlow.Bells : null;
-            Color color = badgeTextColor;
+            Color color = elimination ? eliminationBadgeTextColor : badgeTextColor;
             string text;
-
-            MatchState state = gameFlow != null ? gameFlow.State : MatchState.MainMenu;
-            bool countdownPhase = state == MatchState.Collect || state == MatchState.Elimination;
 
             if (bells == null || bells.Runtime == null || !countdownPhase || !bells.Runtime.TimerRunning)
             {
@@ -1290,12 +1355,66 @@ namespace Ring.UI
                 text = seconds.ToString();
                 if (countdownWarnSeconds > 0 && seconds <= countdownWarnSeconds)
                 {
-                    color = warnColor;
+                    // 淘汰赛已经是红底，再用 warnColor（红）会糊成一片，改亮黄。
+                    color = elimination ? eliminationWarnTextColor : warnColor;
                 }
             }
 
             bellValue.text = text;
             bellValue.color = color;
+        }
+
+        // ---------- 阶段区分：收集人设 / 淘汰赛 ----------
+
+        /// <summary>当前是否处于淘汰赛（决定倒计时底牌是红底白字还是浅底深字）。</summary>
+        private bool EliminationActive
+        {
+            get { return gameFlow != null && gameFlow.State == MatchState.Elimination; }
+        }
+
+        /// <summary>
+        /// 阶段切换时刷新：底牌底色 / 边框、顶部标签的文案与颜色。
+        /// 收集阶段与淘汰赛都显示标签；主菜单、胜负结算这些阶段把标签收起来。
+        /// </summary>
+        private void RefreshPhase(MatchState state)
+        {
+            if (state == phaseState)
+            {
+                return;
+            }
+
+            phaseState = state;
+
+            bool elimination = state == MatchState.Elimination;
+
+            if (bellBadge != null)
+            {
+                bellBadge.color = elimination ? eliminationBadgeFillColor : badgeFillColor;
+            }
+
+            if (bellBadgeBorder != null)
+            {
+                bellBadgeBorder.color = elimination ? eliminationBadgeBorderColor : borderColor;
+            }
+
+            if (phaseLabel == null)
+            {
+                return;
+            }
+
+            bool visible = elimination || state == MatchState.Collect;
+            if (phaseLabel.gameObject.activeSelf != visible)
+            {
+                phaseLabel.gameObject.SetActive(visible);
+            }
+
+            if (!visible)
+            {
+                return;
+            }
+
+            phaseLabel.text = elimination ? eliminationPhaseText : collectPhaseText;
+            phaseLabel.color = elimination ? eliminationPhaseTextColor : collectPhaseTextColor;
         }
 
         /// <summary>
@@ -1421,6 +1540,75 @@ namespace Ring.UI
         }
 
         // ---------- 地图机制说明 ----------
+
+        /// <summary>
+        /// 倒计时底牌顶部的阶段标签。手搭了名为 PhaseLabel 的 Text 就沿用它的位置 / 字号；
+        /// 没搭且 <see cref="buildPhaseLabelIfMissing"/> 打开时补建一条贴在底牌顶部内缘
+        /// （底牌 112 高、数字 56 号居中，顶部 22 像素是空的，塞得下且不挤）。
+        /// </summary>
+        private void PreparePhaseLabel()
+        {
+            if (phaseLabel == null && buildPhaseLabelIfMissing)
+            {
+                phaseLabel = BuildPhaseLabel();
+            }
+
+            if (phaseLabel != null)
+            {
+                ApplyPhaseLabelLook();
+            }
+
+            // 强制刷一次：phaseState 先置成「不可能的值」，避免首帧与初始值撞上而跳过外观设置。
+            phaseState = (MatchState)(-2);
+            RefreshPhase(gameFlow != null ? gameFlow.State : MatchState.MainMenu);
+        }
+
+        private Text BuildPhaseLabel()
+        {
+            Transform parent = bellBadge != null ? bellBadge.transform : transform;
+
+            RectTransform rect = UiBuilder.CreateRect(parent, PhaseLabelName);
+            rect.anchorMin = new Vector2(0f, 1f);
+            rect.anchorMax = new Vector2(1f, 1f);
+            rect.pivot = new Vector2(0.5f, 1f);
+            rect.offsetMin = new Vector2(4f, 0f);
+            rect.offsetMax = new Vector2(-4f, 0f);
+            rect.sizeDelta = new Vector2(rect.sizeDelta.x, Mathf.Max(14f, phaseLabelHeight));
+            rect.anchoredPosition = new Vector2(0f, -2f);
+
+            var text = rect.gameObject.AddComponent<Text>();
+            text.text = collectPhaseText;
+            text.font = UiBuilder.GetFont();
+            text.fontSize = phaseLabelFontSize;
+            text.fontStyle = FontStyle.Bold;
+            text.color = collectPhaseTextColor;
+            text.alignment = TextAnchor.MiddleCenter;
+            text.horizontalOverflow = HorizontalWrapMode.Overflow;
+            text.verticalOverflow = VerticalWrapMode.Overflow;
+            text.raycastTarget = false;
+
+            return text;
+        }
+
+        private void ApplyPhaseLabelLook()
+        {
+            if (phaseLabel == null)
+            {
+                return;
+            }
+
+            if (phaseLabel.font == null)
+            {
+                phaseLabel.font = UiBuilder.GetFont();
+            }
+
+            if (phaseLabel.GetComponent<Outline>() == null)
+            {
+                var outline = phaseLabel.gameObject.AddComponent<Outline>();
+                outline.effectColor = new Color(0f, 0f, 0f, 0.35f);
+                outline.effectDistance = new Vector2(1f, -1f);
+            }
+        }
 
         /// <summary>
         /// 倒计时下方的「地图 · 机制」。手搭了名为 MapInfo 的 Text 就沿用它的位置 / 字号 / 颜色；
@@ -1820,7 +2008,9 @@ namespace Ring.UI
                     bellBadge.type = Image.Type.Simple;
                 }
 
-                bellBadge.color = badgeFillColor;
+                // 淘汰赛的红底 / 深红边框由阶段决定，这里必须用阶段色，
+                // 否则窗口尺寸变化触发 ApplyLook 时会把红底刷回浅色。
+                bellBadge.color = EliminationActive ? eliminationBadgeFillColor : badgeFillColor;
             }
 
             if (bellBadgeBorder != null)
@@ -1835,7 +2025,7 @@ namespace Ring.UI
                     bellBadgeBorder.type = Image.Type.Simple;
                 }
 
-                bellBadgeBorder.color = borderColor;
+                bellBadgeBorder.color = EliminationActive ? eliminationBadgeBorderColor : borderColor;
             }
         }
 
@@ -1988,6 +2178,7 @@ namespace Ring.UI
             bellBadgeBorder = parts.bellBadgeBorder;
             bellValue = parts.bellValue;
             roundValue = parts.roundValue;
+            phaseLabel = parts.phaseLabel;
             mapInfo = parts.mapInfo;
             detailLabel = parts.detailLabel;
 
@@ -2002,6 +2193,7 @@ namespace Ring.UI
             // 生成器在 Awake 之后才回填引用，这里补一次槽位准备。
             PrepareRows();
             PrepareMapInfo();
+            PreparePhaseLabel();
             lookSignature = string.Empty;
         }
     }

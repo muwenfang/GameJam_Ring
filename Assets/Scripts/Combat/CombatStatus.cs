@@ -207,6 +207,9 @@ namespace Ring.Combat
 
         public IReadOnlyList<CombatStatusInstance> All => statuses;
 
+        /// <summary>常驻的伤害倍率（不随状态过期）：玩家 +10% 走这里（12-03 修订）。</summary>
+        public float BaseDamageDealtMultiplier = 1f;
+
         public int Count => statuses.Count;
 
         public bool IsStunned => HasKind(StatusKind.Stun);
@@ -259,7 +262,7 @@ namespace Ring.Combat
         {
             get
             {
-                float multiplier = 1f;
+                float multiplier = Math.Max(0f, BaseDamageDealtMultiplier);
                 for (int i = 0; i < statuses.Count; i++)
                 {
                     if (statuses[i].Kind == StatusKind.DamageDealt)

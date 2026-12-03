@@ -122,6 +122,12 @@ public static class MapSceneSetupTools
     [MenuItem(MenuRoot + "按屏幕重新对齐地图与碰撞地面", false, 2)]
     public static void RealignToScreen()
     {
+        RealignToScreen(true);
+    }
+
+    /// <summary>同上，但可选择是否立即保存场景（自动修复时不保存，只标脏）。</summary>
+    public static void RealignToScreen(bool save)
+    {
         Scene scene = SceneManager.GetActiveScene();
         if (!scene.IsValid() || !scene.isLoaded || string.IsNullOrEmpty(scene.path))
         {
@@ -147,7 +153,8 @@ public static class MapSceneSetupTools
         for (int i = 0; i < container.transform.childCount; i++)
         {
             Transform mapRoot = container.transform.GetChild(i);
-            if (mapRoot.GetComponent<MapScene>() == null)
+            MapScene mapScene = mapRoot.GetComponent<MapScene>();
+            if (mapScene == null)
             {
                 continue;
             }
@@ -176,16 +183,23 @@ public static class MapSceneSetupTools
             Undo.RecordObject(groundGo.transform, undoLabel);
             Undo.RecordObject(box, undoLabel);
 
+            // 地面贴图也一并校正：Auto 模式下按素材自动判定（有单格地面 tile 就铺，没有就只做碰撞）。
+            // 竹林/竞技场/钟塔/洞穴的背景图里没有画地面，必须真的铺一条；蒸汽（只有井盖）与丛林（无素材）
+            // 保持只做碰撞，视觉地面由背景图承担。
+            SpriteRenderer groundRenderer = groundGo.GetComponent<SpriteRenderer>();
+            if (groundRenderer != null)
+            {
+                Undo.RecordObject(groundRenderer, undoLabel);
+                ApplyGroundVisual(groundRenderer, BattleMaps.Info(mapScene.MapId),
+                    fitter != null ? fitter.GroundVisual : GroundVisualMode.Auto);
+            }
+
             fitter.Configure(sceneCamera, bg, groundGo.transform, box);
             fitter.Fit();
 
             // MapScene 的场地字段也补上：运行时即使没有 fitter，也能就地算出 25×12 场地。
-            MapScene mapScene = mapRoot.GetComponent<MapScene>();
-            if (mapScene != null)
-            {
-                Undo.RecordObject(mapScene, undoLabel);
-                WireStageFields(mapScene, sceneCamera, bg, groundGo.transform, box, fitter);
-            }
+            Undo.RecordObject(mapScene, undoLabel);
+            WireStageFields(mapScene, sceneCamera, bg, groundGo.transform, box, fitter);
 
             EditorUtility.SetDirty(fitter);
             EditorUtility.SetDirty(bg.transform);
@@ -195,10 +209,197 @@ public static class MapSceneSetupTools
         }
 
         EditorSceneManager.MarkSceneDirty(scene);
-        EditorSceneManager.SaveScene(scene);
+        if (save)
+        {
+            EditorSceneManager.SaveScene(scene);
+        }
+
         Debug.Log("[地图工具] 已就地重新对齐 " + fixedCount + " 张地图：背景等比铺满视口、"
                   + "碰撞地面精确覆盖图片最底部 " + GroundRows + " 行（不是全屏）。"
-                  + "连线、贴图、Map Id 均未改动。想微调可在各图根节点 MapScreenFitter 的 Ground Rows 里改。");
+                  + "地面贴图按素材自动判定已同步（有单格 tile 的四张图 Tiled 铺满，蒸汽/丛林只做碰撞）。"
+                  + "Map Id、连线均未改动。想强制不画地面把 Ground Visual 改成 Collider Only；"
+                  + "想调地面厚度改 Ground Rows。");
+    }
+
+    // ---------------------------------------------------------------- 地面贴图自动同步
+
+    /// <summary>
+    /// 按素材事实把一张图的地面 SpriteRenderer 调到正确状态，六张图零手工勾选：
+    /// - 该图 Ground/ 里有单格地面 tile（且不是井盖/预警）→ Tiled 平铺 `DesignCols × GroundRows`；
+    /// - 没有（蒸汽只有井盖、丛林无 Ground 目录）→ 关掉渲染器，只留碰撞。
+    /// 幂等：重复调用不会产生副作用，也不会重导入已经正确的贴图。
+    /// </summary>
+    private static void ApplyGroundVisual(SpriteRenderer renderer, BattleMapInfo info, GroundVisualMode mode)
+    {
+        if (renderer == null)
+        {
+            return;
+        }
+
+        Sprite tile = LoadGroundStripSprite(info);
+        if (renderer.sprite != tile)
+        {
+            renderer.sprite = tile;
+        }
+
+        bool wantTiles = mode == GroundVisualMode.Auto
+                         && MapStageBuilder.IsGroundTile(tile, GroundRows);
+
+        if (wantTiles)
+        {
+            // Tiled 的硬前提：FullRect 网格 + 未进图集。缺了会被 Unity 静默退回 Simple（一格拉满），
+            // 所以这里先把导入设置改成 Full Rect 再判定。
+            EnsureFullRectMesh(tile);
+            wantTiles = MapStageBuilder.SupportsTiling(tile);
+        }
+
+        renderer.enabled = wantTiles;
+        if (wantTiles)
+        {
+            ConfigureGroundTiling(renderer, tile);
+        }
+
+        EditorUtility.SetDirty(renderer);
+    }
+
+    /// <summary>
+    /// 【自动】把六张图的地面贴图状态同步成 ApplyGroundVisual 的判定结果。
+    /// 只改 SpriteRenderer 的 sprite / enabled / drawMode / tileMode / size，不动 transform、不动连线。
+    /// </summary>
+    /// <returns>实际修正的图数量。</returns>
+    public static int SyncGroundVisuals(bool save)
+    {
+        Scene scene = SceneManager.GetActiveScene();
+        if (!scene.IsValid() || !scene.isLoaded || string.IsNullOrEmpty(scene.path))
+        {
+            return 0;
+        }
+
+        GameObject container = FindRootOrChildNamed(null, ContainerName);
+        if (container == null)
+        {
+            return 0;
+        }
+
+        const string undoLabel = "同步地图地面贴图";
+        int changed = 0;
+
+        for (int i = 0; i < container.transform.childCount; i++)
+        {
+            Transform mapRoot = container.transform.GetChild(i);
+            MapScene mapScene = mapRoot.GetComponent<MapScene>();
+            if (mapScene == null)
+            {
+                continue;
+            }
+
+            GameObject groundGo = FindChildNamed(mapRoot, GroundChildName);
+            SpriteRenderer renderer = groundGo != null ? groundGo.GetComponent<SpriteRenderer>() : null;
+            if (renderer == null)
+            {
+                continue;
+            }
+
+            MapScreenFitter fitter = mapRoot.GetComponent<MapScreenFitter>();
+            GroundVisualMode mode = fitter != null ? fitter.GroundVisual : GroundVisualMode.Auto;
+
+            // 结构一致性：Ground 节点必须激活，否则碰撞条不生效（Z4 丛林曾被存成隐藏）。
+            if (!groundGo.activeSelf)
+            {
+                Undo.RecordObject(groundGo, undoLabel);
+                groundGo.SetActive(true);
+                changed++;
+            }
+
+            if (!NeedsGroundFix(renderer, mapScene, mode))
+            {
+                continue;
+            }
+
+            Undo.RecordObject(renderer, undoLabel);
+            ApplyGroundVisual(renderer, BattleMaps.Info(mapScene.MapId), mode);
+            changed++;
+        }
+
+        if (changed > 0)
+        {
+            EditorSceneManager.MarkSceneDirty(scene);
+            if (save)
+            {
+                EditorSceneManager.SaveScene(scene);
+            }
+        }
+
+        return changed;
+    }
+
+    /// <summary>这张图的 Ground 渲染器是否与期望状态不一致（只读判断，不写任何东西）。</summary>
+    public static bool NeedsGroundSync()
+    {
+        Scene scene = SceneManager.GetActiveScene();
+        if (!scene.IsValid() || !scene.isLoaded)
+        {
+            return false;
+        }
+
+        GameObject container = FindRootOrChildNamed(null, ContainerName);
+        if (container == null)
+        {
+            return false;
+        }
+
+        for (int i = 0; i < container.transform.childCount; i++)
+        {
+            Transform mapRoot = container.transform.GetChild(i);
+            MapScene mapScene = mapRoot.GetComponent<MapScene>();
+            if (mapScene == null)
+            {
+                continue;
+            }
+
+            GameObject groundGo = FindChildNamed(mapRoot, GroundChildName);
+            SpriteRenderer renderer = groundGo != null ? groundGo.GetComponent<SpriteRenderer>() : null;
+            if (renderer == null)
+            {
+                continue;
+            }
+
+            MapScreenFitter fitter = mapRoot.GetComponent<MapScreenFitter>();
+            GroundVisualMode mode = fitter != null ? fitter.GroundVisual : GroundVisualMode.Auto;
+            if (NeedsGroundFix(renderer, mapScene, mode))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private static bool NeedsGroundFix(SpriteRenderer renderer, MapScene mapScene, GroundVisualMode mode)
+    {
+        BattleMapInfo info = BattleMaps.Info(mapScene.MapId);
+        Sprite expected = LoadGroundStripSprite(info);
+        if (renderer.sprite != expected)
+        {
+            return true;
+        }
+
+        bool wantTiles = mode == GroundVisualMode.Auto && MapStageBuilder.IsGroundTile(expected, GroundRows);
+        if (!wantTiles)
+        {
+            return renderer.enabled;
+        }
+
+        if (!MapStageBuilder.SupportsTiling(expected))
+        {
+            // 素材还不是 FullRect：需要修导入设置，算作待同步。
+            return true;
+        }
+
+        return !renderer.enabled
+               || renderer.drawMode != SpriteDrawMode.Tiled
+               || Mathf.Abs(renderer.size.x - DesignCols) > 0.01f
+               || Mathf.Abs(renderer.size.y - GroundRows) > 0.01f;
     }
 
     /// <summary>取当前场景的正交相机；优先场景根级启用的 Camera，最后退回 Camera.main。</summary>
@@ -336,10 +537,30 @@ public static class MapSceneSetupTools
                   + bgGo.transform.localScale.y.ToString("F3") + ")"
                 : "BG缺失";
 
+            GameObject groundGo = FindChildNamed(mapScene.transform, GroundChildName);
+            SpriteRenderer groundRenderer = groundGo != null ? groundGo.GetComponent<SpriteRenderer>() : null;
+            string groundVisual;
+            if (groundRenderer == null)
+            {
+                groundVisual = "无渲染器";
+            }
+            else if (!groundRenderer.enabled || groundRenderer.sprite == null)
+            {
+                groundVisual = "只碰撞（地面画在背景里）";
+            }
+            else
+            {
+                string mode = groundRenderer.drawMode == SpriteDrawMode.Tiled ? "Tiled" : "Simple(未平铺!)";
+                groundVisual = groundRenderer.sprite.name + " / " + mode
+                               + " " + groundRenderer.size.x.ToString("F0") + "×"
+                               + groundRenderer.size.y.ToString("F2") + " 格";
+            }
+
             Debug.Log("[地图工具] 槽位 " + i + " " + info.DisplayName
                       + " → " + mapScene.name
                       + " | MapId=" + mapScene.MapId + (idOk ? " ✓" : " ✗ 应为 " + info.Id)
                       + " | 地面=" + (groundOk ? "顶面 Y=" + mapScene.GroundSurfaceY.ToString("F2") : "未接")
+                      + " | 地面贴图=" + groundVisual
                       + " | " + scaleInfo
                       + " | 屏幕对齐=" + (aligned ? "已挂 MapScreenFitter" : "未挂（MapScene 运行时仍会自动算）")
                       + " | 初始激活=" + mapScene.gameObject.activeSelf
@@ -440,10 +661,12 @@ public static class MapSceneSetupTools
                              + "/Backgrounds），已留空，请在 Inspector 里手工指定。");
         }
 
-        // 碰撞地面：图片最底部 GroundRows 行的一整条，宽度与背景一致（不是全屏）。
-        // 视觉地面已经画在背景图里，本层只做碰撞；SpriteRenderer 保留贴图引用但禁用渲染，
-        // 避免把 1×1 的地面 tile 拉成一条糊掉的长条。想显示平铺砖可自行勾选并调 drawMode。
-        Sprite groundSprite = LoadGroundSprite(info);
+        // 地面：图片最底部 GroundRows 行的一整条，宽度与背景一致（不是全屏）。
+        // 六张图统一走 ApplyGroundVisual 的自动判定：
+        // - 竹林/竞技场/钟塔/洞穴的背景里没画地面（底部全黑竹子 / 纯墙 / 只有远景石笋），
+        //   Ground/ 各有一张 128×128 @ PPU128 的单格 tile → Tiled 平铺 25×1，真的铺一条地板；
+        // - 蒸汽的 Ground/ 只有井盖与预警道具，丛林没有 Ground 目录 → 只做碰撞，地面画在背景图里。
+        Sprite groundSprite = LoadGroundStripSprite(info);
         var groundGo = CreateChild(root.transform, GroundChildName, Vector3.zero);
         var groundRenderer = groundGo.AddComponent<SpriteRenderer>();
         groundRenderer.sprite = groundSprite;
@@ -451,12 +674,12 @@ public static class MapSceneSetupTools
         groundRenderer.enabled = false;
 
         var box = groundGo.AddComponent<BoxCollider2D>();
-        // size 用「图片原始单位」表达：25 宽 × 1 行高，配合 localScale=s 后
-        // 世界尺寸 = (25s × 1s)，与背景图里那条地面带完全重合。
+        // size 用设计单位：25 宽 × 1 行高，配合根节点缩放 s 后世界尺寸 = (25s × 1s)，
+        // 与背景图里那条地面带完全重合。
         box.size = new Vector2(DesignCols, GroundRows);
         box.offset = Vector2.zero;
         box.isTrigger = false;
-        groundGo.transform.localScale = Vector3.one * FallbackScale;
+        groundGo.transform.localScale = Vector3.one;
 
         var mapSo = new SerializedObject(mapScene);
         mapSo.FindProperty("groundRoot").objectReferenceValue = groundGo.transform;
@@ -476,24 +699,79 @@ public static class MapSceneSetupTools
         return root;
     }
 
-    /// <summary>地面贴图：优先 Ground/ 目录；04_ElfForest 没有 Ground 目录，退化到背景里的 base 图。</summary>
-    private static Sprite LoadGroundSprite(BattleMapInfo info)
+    /// <summary>
+    /// 地面条带贴图：只取 Ground/ 目录里「整条地面」的 tile。
+    /// - 04_ElfForest 没有 Ground 目录 → 返回 null（视觉地面在背景里）；
+    /// - 02_Steam 的 Ground/ 只有井盖道具（steam_manhole / _warn），不是地面条带 → 返回 null；
+    /// - 其余四张各有一张 128×128 的单格地面 tile，用来平铺 25 格。
+    /// </summary>
+    private static Sprite LoadGroundStripSprite(BattleMapInfo info)
     {
         string groundDir = MapRoot + info.ZoneFolder + "/Ground";
-        if (Directory.Exists(groundDir))
+        if (!Directory.Exists(groundDir))
         {
-            Sprite s = LoadFirstSprite(groundDir, "warn");
-            if (s != null)
+            return null;
+        }
+
+        foreach (string file in ImageFiles(groundDir))
+        {
+            string name = Path.GetFileNameWithoutExtension(file);
+            // 井盖 / 预警图是机制道具，铺成地板会变成一排井盖。
+            if (name.IndexOf("manhole", StringComparison.OrdinalIgnoreCase) >= 0
+                || name.IndexOf("warn", StringComparison.OrdinalIgnoreCase) >= 0)
             {
-                return s;
+                continue;
+            }
+
+            Sprite sprite = LoadSprite(file);
+            if (sprite != null)
+            {
+                return sprite;
             }
         }
 
-        string bgDir = MapRoot + info.ZoneFolder + "/Backgrounds";
-        string[] files = ImageFiles(bgDir);
-        string baseFile = files.FirstOrDefault(f => Path.GetFileNameWithoutExtension(f)
-            .IndexOf("base", StringComparison.OrdinalIgnoreCase) >= 0);
-        return LoadSprite(baseFile ?? files.FirstOrDefault());
+        return null;
+    }
+
+    /// <summary>
+    /// 单格地面贴图必须用 Tiled 绘制模式（同一格重复 25 次），而不是把一个 1×1 的格子
+    /// 横向拉长 25 倍。同时确保贴图是 FullRect 网格——Tiled 不支持 Tight 网格。
+    /// </summary>
+    private static void ConfigureGroundTiling(SpriteRenderer renderer, Sprite sprite)
+    {
+        if (renderer == null || sprite == null)
+        {
+            return;
+        }
+
+        EnsureFullRectMesh(sprite);
+        // 先切模式再写 size：Simple 模式下 size 会被忽略。
+        renderer.drawMode = SpriteDrawMode.Tiled;
+        renderer.tileMode = SpriteTileMode.Continuous;
+        renderer.size = new Vector2(DesignCols, GroundRows);
+    }
+
+    /// <summary>Tiled 绘制模式要求 FullRect 网格，缺了就改导入设置并重导入（只动这一个贴图）。</summary>
+    private static void EnsureFullRectMesh(Sprite sprite)
+    {
+        string path = AssetDatabase.GetAssetPath(sprite);
+        var importer = AssetImporter.GetAtPath(path) as TextureImporter;
+        if (importer == null)
+        {
+            return;
+        }
+
+        var settings = new TextureImporterSettings();
+        importer.ReadTextureSettings(settings);
+        if (settings.spriteMeshType == SpriteMeshType.FullRect)
+        {
+            return;
+        }
+
+        settings.spriteMeshType = SpriteMeshType.FullRect;
+        importer.SetTextureSettings(settings);
+        importer.SaveAndReimport();
+        Debug.Log("[地图工具] 已把 " + path + " 的网格类型改为 FullRect（Tiled 平铺要求）。");
     }
 
     // ---------------------------------------------------------------- 内部：连线
@@ -738,6 +1016,101 @@ public static class MapSceneSetupTools
         }
 
         return null;
+    }
+
+    /// <summary>
+    /// 场景里六张地图是否还是「没有进入 25×12 设计坐标系」的旧数值。
+    /// 判据只有两条，避免误伤用户的手工调整：
+    /// - 地图根 localScale.x ≈ 1（正常对齐后是相机视口算出来的 s，16:9 下 ≈ 0.83）；
+    /// - 或地面节点横向被拉长（旧版把 1 格 tile 拉成 18 格）。
+    /// </summary>
+    public static bool NeedsRealign()
+    {
+        GameObject container = FindRootOrChildNamed(null, ContainerName);
+        if (container == null)
+        {
+            return false;
+        }
+
+        for (int i = 0; i < container.transform.childCount; i++)
+        {
+            Transform mapRoot = container.transform.GetChild(i);
+            if (mapRoot.GetComponent<MapScene>() == null)
+            {
+                continue;
+            }
+
+            if (Mathf.Abs(mapRoot.localScale.x - 1f) < 0.001f)
+            {
+                return true;
+            }
+
+            GameObject groundGo = FindChildNamed(mapRoot, GroundChildName);
+            if (groundGo != null && groundGo.transform.localScale.x > 2f)
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+}
+
+/// <summary>
+/// 打开工程 / 切换场景后自动检查一次：如果六张地图还停在旧数值（根没缩放、地面被拉成一条），
+/// 就地跑一次「按屏幕重新对齐」，不用用户手点菜单。
+///
+/// 只做一次：对齐后根缩放变成 s（≠1），<see cref="MapSceneSetupTools.NeedsRealign"/> 随即返回 false。
+/// 带 Undo，不自动保存场景（只 MarkDirty），用户确认后自己 Ctrl+S。
+/// </summary>
+[InitializeOnLoad]
+internal static class MapSceneAutoAlignOnLoad
+{
+    static MapSceneAutoAlignOnLoad()
+    {
+        EditorApplication.delayCall += TryRun;
+        EditorSceneManager.sceneOpened += OnSceneOpened;
+    }
+
+    private static void OnSceneOpened(Scene scene, OpenSceneMode mode)
+    {
+        EditorApplication.delayCall += TryRun;
+    }
+
+    private static void TryRun()
+    {
+        if (EditorApplication.isPlaying || EditorApplication.isPlayingOrWillChangePlaymode)
+        {
+            return;
+        }
+
+        Scene scene = SceneManager.GetActiveScene();
+        if (!scene.IsValid() || !scene.isLoaded || string.IsNullOrEmpty(scene.path))
+        {
+            return;
+        }
+
+        try
+        {
+            if (MapSceneSetupTools.NeedsRealign())
+            {
+                MapSceneSetupTools.RealignToScreen(false);
+                return;
+            }
+
+            // 几何已对齐时只补地面贴图：六张图零手工勾选，进工程 / 打开场景就自动接好。
+            // 只改 SpriteRenderer 的贴图与绘制模式，不动 transform、不动连线；带 Undo，不自动保存。
+            int synced = MapSceneSetupTools.SyncGroundVisuals(false);
+            if (synced > 0)
+            {
+                Debug.Log("[地图工具] 已自动同步 " + synced + " 张图的地面贴图（有单格地面 tile 的图 Tiled 铺满，"
+                          + "蒸汽/丛林只做碰撞）。确认效果后 Ctrl+S 保存场景即可。");
+            }
+        }
+        catch (Exception e)
+        {
+            Debug.LogWarning("[地图工具] 自动对齐跳过（不影响手动菜单）：" + e.Message);
+        }
     }
 }
 #endif

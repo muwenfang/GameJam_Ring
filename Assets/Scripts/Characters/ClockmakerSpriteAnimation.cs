@@ -1,6 +1,7 @@
 using System;
 using System.Collections;
 using System.Collections.Generic;
+using Ring.Flow;
 using UnityEngine;
 
 namespace Ring.Characters
@@ -16,7 +17,14 @@ namespace Ring.Characters
         private static readonly Dictionary<string, Sprite> FxSprites = new Dictionary<string, Sprite>();
 
         [SerializeField] private SpriteRenderer targetRenderer;
-        [SerializeField, Min(0.01f)] private float visualScale = 1f;
+
+        [Tooltip("整体缩放。由 CharacterVisualFit 按统一身高反算：钟表师待机 941px / PPU 640 → 0.9373。")]
+        [SerializeField, Min(0.01f)] private float visualScale =
+            CharacterVisualFit.ScaleFor(CharacterVisualFit.ClockmakerStandPixels, Ppu);
+
+        [Tooltip("启用后在 Awake 重算 visualScale，保证与其他形象站姿同高。要手调缩放就关掉。")]
+        [SerializeField] private bool autoFitHeight = true;
+
         [SerializeField] private float feetOffsetPixels = 512f;
         [SerializeField, Min(1f)] private float idleFps = 5f;
         [SerializeField, Min(1f)] private float runFps = 12f;
@@ -41,6 +49,8 @@ namespace Ring.Characters
         private bool moving;
         private int runIndex;
         private float runTimer;
+        /// <summary>父级角色实例；玩家跑速带手感倍率时，跑动循环按同倍率加快，避免滑步。</summary>
+        private CharacterInstance owner;
         private int attackCombo = -1;
         private string activeAction = string.Empty;
 
@@ -50,6 +60,13 @@ namespace Ring.Characters
 
         private void Awake()
         {
+            if (autoFitHeight)
+            {
+                visualScale = CharacterVisualFit.ScaleFor(
+                    CharacterVisualFit.ClockmakerStandPixels, Ppu);
+            }
+
+            owner = GetComponentInParent<CharacterInstance>();
             if (targetRenderer == null) targetRenderer = GetComponent<SpriteRenderer>();
             if (targetRenderer == null) targetRenderer = GetComponentInChildren<SpriteRenderer>();
             idleFrames = new[] { Load("Idle", 8) };
@@ -74,7 +91,7 @@ namespace Ring.Characters
             if (moving)
             {
                 runTimer += Time.deltaTime;
-                float frameTime = 1f / Mathf.Max(1f, runFps);
+                float frameTime = 1f / Mathf.Max(1f, runFps * CombatTuning.RunAnimationScale(owner));
                 while (runTimer >= frameTime) { runTimer -= frameTime; runIndex = (runIndex + 1) % frames.Length; }
             }
             else runIndex = 0;

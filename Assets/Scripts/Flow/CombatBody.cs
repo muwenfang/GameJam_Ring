@@ -52,6 +52,8 @@ namespace Ring.Flow
         [SerializeField] private bool enableJump = true;
 
         [Header("闪避（全角色统一规格，见架构分析 md §M2.1）")]
+        [Tooltip("AI 的闪避距离（格）。玩家距离固定取 CombatTuning.DodgeDistanceCells，"
+                 + "时长仍取角色数值的 0.25s，翻滚动画 6 帧/24fps 与位移同时结束。")]
         [SerializeField] private float dodgeDistanceCells = 1f;
         [SerializeField] private float dodgeCooldownSeconds = 0.5f;
         [SerializeField] private float dodgeInvulnerabilitySeconds = 0.1f;
@@ -209,7 +211,14 @@ namespace Ring.Flow
 
                 if (!instance.Combat.Immobile && !instance.Derived.Immobile && !movementLocked)
                 {
-                    delta += moveInput * (instance.MoveSpeedCellsPerSecond * unitsPerCell * deltaTime);
+                    // 玩家跑动在角色资产移速之上再乘手感倍率；敌人保持原速，避免一起提速后更难躲。
+                    float moveSpeed = instance.MoveSpeedCellsPerSecond;
+                    if (instance.IsPlayer)
+                    {
+                        moveSpeed *= CombatTuning.PlayerMoveSpeedMultiplier;
+                    }
+
+                    delta += moveInput * (moveSpeed * unitsPerCell * deltaTime);
                 }
             }
 
@@ -286,7 +295,7 @@ namespace Ring.Flow
         /// </summary>
         private void SyncVisualMoving()
         {
-            if (instance == null)
+            if (instance == null || instance.Combat == null)
             {
                 return;
             }
@@ -506,6 +515,12 @@ namespace Ring.Flow
             }
 
             float distanceCells = Mathf.Max(0.5f, dodgeDistanceCells);
+            // 玩家闪避距离走统一手感倍率（CombatTuning），AI 保持原规格，避免敌人翻滚变远后更难命中。
+            if (instance.IsPlayer)
+            {
+                distanceCells = CombatTuning.DodgeDistanceCells;
+            }
+
             float duration = instance.Stats != null ? Mathf.Max(0.05f, instance.Stats.DodgeDurationSeconds) : 0.25f;
             dodgeDirection = direction.Normalized;
             dodgeRemaining = duration;

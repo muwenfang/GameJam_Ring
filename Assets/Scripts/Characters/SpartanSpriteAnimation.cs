@@ -73,8 +73,13 @@ namespace Ring.Characters
         [SerializeField] private float dodgeFeetOffsetPixels;
 
         [Header("显示尺寸")]
-        [Tooltip("整体缩放。新版人物高 1180px / PPU 780 ≈ 1.51 世界单位，0.78 后约 1.18，与旧版视觉高度一致。")]
-        [SerializeField, Min(0.01f)] private float visualScale = 0.78f;
+        [Tooltip("整体缩放。由 CharacterVisualFit 按统一身高反算：斯巴达待机 1180px / PPU 780 → 0.911。")]
+        [SerializeField, Min(0.01f)] private float visualScale =
+            CharacterVisualFit.ScaleFor(CharacterVisualFit.SpartanStandPixels, PixelsPerUnit);
+
+        [Tooltip("启用后在 Awake 重算 visualScale，保证与其他形象站姿同高。要手调缩放就关掉。")]
+        [SerializeField] private bool autoFitHeight = true;
+
         [Tooltip("逐套微调倍率，默认全 1 保持统一缩放。")]
         [SerializeField, Min(0.01f)] private float thrustScaleMultiplier = 1f;
         [SerializeField, Min(0.01f)] private float sweepScaleMultiplier = 1f;
@@ -155,6 +160,12 @@ namespace Ring.Characters
 
         private void Awake()
         {
+            if (autoFitHeight)
+            {
+                visualScale = CharacterVisualFit.ScaleFor(
+                    CharacterVisualFit.SpartanStandPixels, PixelsPerUnit);
+            }
+
             SetUp();
         }
 

@@ -48,8 +48,12 @@ namespace Ring.Characters
         [SerializeField] private float feetOffsetPixels = 234f;
 
         [Header("显示尺寸")]
-        [Tooltip("PPU 320 下人物高约 1.37 世界单位，与剑士 1.43 / 斯巴达 1.33 同量级。")]
-        [SerializeField, Min(0.01f)] private float visualScale = 1f;
+        [Tooltip("整体缩放。默认形象是**身高基准**，待机 441px / PPU 320 → 1.0（1.3781 世界单位）。")]
+        [SerializeField, Min(0.01f)] private float visualScale =
+            CharacterVisualFit.ScaleFor(CharacterVisualFit.DefaultStandPixels, PixelsPerUnit);
+
+        [Tooltip("启用后在 Awake 重算 visualScale。默认形象是基准，关掉等于改整个游戏的身高口径。")]
+        [SerializeField] private bool autoFitHeight = true;
 
         [Header("命中帧（与 .anim 一致）")]
         [SerializeField, Min(0)] private int attackImpactFrameIndex = 3;
@@ -72,6 +76,8 @@ namespace Ring.Characters
         private bool moving;
         private bool ready;
         private float runTimer;
+        /// <summary>父级角色实例；玩家跑速带手感倍率时，跑动循环按同倍率加快，避免滑步。</summary>
+        private CharacterInstance owner;
         private int runIndex;
         private string activeAction = string.Empty;
         private CombatBody body;
@@ -116,6 +122,13 @@ namespace Ring.Characters
 
         private void Awake()
         {
+            if (autoFitHeight)
+            {
+                visualScale = CharacterVisualFit.ScaleFor(
+                    CharacterVisualFit.DefaultStandPixels, PixelsPerUnit);
+            }
+
+            owner = GetComponentInParent<CharacterInstance>();
             SetUp();
         }
 
@@ -133,7 +146,7 @@ namespace Ring.Characters
             }
 
             runTimer += Time.deltaTime;
-            float frameTime = 1f / Mathf.Max(1f, runFps);
+            float frameTime = 1f / Mathf.Max(1f, runFps * CombatTuning.RunAnimationScale(owner));
             while (runTimer >= frameTime)
             {
                 runTimer -= frameTime;

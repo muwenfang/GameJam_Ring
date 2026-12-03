@@ -1,6 +1,7 @@
 using System;
 using System.Collections;
 using System.Collections.Generic;
+using Ring.Flow;
 using UnityEngine;
 
 namespace Ring.Characters
@@ -33,7 +34,7 @@ namespace Ring.Characters
         private const float PixelsPerUnit = 310f;
 
         private const int IdleCount = 4;
-        private const int RunCount = 4;
+        private const int RunCount = 6;
         private const int AttackCount = 4;
         private const int IdCount = 4;
         private const int EgoCount = 4;
@@ -47,7 +48,8 @@ namespace Ring.Characters
 
         [Header("帧率（与 .anim 剪辑一致）")]
         [SerializeField, Min(1f)] private float idleFps = 5f;
-        [SerializeField, Min(1f)] private float runFps = 10f;
+        [Tooltip("跑动循环 6 帧 12fps = 0.5s，与默认形象 Run 同节奏。")]
+        [SerializeField, Min(1f)] private float runFps = 12f;
         [Tooltip("蒸汽铳 4 帧 10fps = 0.4s；开火帧 2 = 0.20s，与技能表前摇一致。")]
         [SerializeField, Min(1f)] private float attackFps = 10f;
         [Tooltip("高压喷射 4 帧 10fps；喷射帧 3 = 0.30s，与技能表前摇一致。")]
@@ -62,8 +64,12 @@ namespace Ring.Characters
         [SerializeField] private float feetOffsetPixels = 244f;
 
         [Header("显示尺寸")]
-        [Tooltip("PPU 310 下人物高约 1.45 世界单位；不再额外缩放，保持与剑士/斯巴达同量级。")]
-        [SerializeField, Min(0.01f)] private float visualScale = 1f;
+        [Tooltip("整体缩放。由 CharacterVisualFit 按统一身高反算：蒸汽师待机 459px / PPU 310 → 0.9308。")]
+        [SerializeField, Min(0.01f)] private float visualScale =
+            CharacterVisualFit.ScaleFor(CharacterVisualFit.SteamStandPixels, PixelsPerUnit);
+
+        [Tooltip("启用后在 Awake 重算 visualScale，保证与其他形象站姿同高。要手调缩放就关掉。")]
+        [SerializeField] private bool autoFitHeight = true;
 
         [Header("命中帧（与 .anim 一致）")]
         [Tooltip("蒸汽铳开火帧；2 / 10fps = 0.20s。")]
@@ -100,6 +106,8 @@ namespace Ring.Characters
         private bool moving;
         private bool ready;
         private float runTimer;
+        /// <summary>父级角色实例；玩家跑速带手感倍率时，跑动循环按同倍率加快，避免滑步。</summary>
+        private CharacterInstance owner;
         private int runIndex;
         private string activeAction = string.Empty;
 
@@ -136,6 +144,13 @@ namespace Ring.Characters
 
         private void Awake()
         {
+            if (autoFitHeight)
+            {
+                visualScale = CharacterVisualFit.ScaleFor(
+                    CharacterVisualFit.SteamStandPixels, PixelsPerUnit);
+            }
+
+            owner = GetComponentInParent<CharacterInstance>();
             SetUp();
         }
 
@@ -153,7 +168,7 @@ namespace Ring.Characters
             }
 
             runTimer += Time.deltaTime;
-            float frameTime = 1f / Mathf.Max(1f, runFps);
+            float frameTime = 1f / Mathf.Max(1f, runFps * CombatTuning.RunAnimationScale(owner));
             while (runTimer >= frameTime)
             {
                 runTimer -= frameTime;
@@ -454,8 +469,8 @@ namespace Ring.Characters
         private void LoadFrames()
         {
             idle = Load("Idle", IdleCount);
-            // 素材没有 Run：用 Dodge 的踏步帧当步频
-            run = Load("Dodge", RunCount);
+            // 12-03 起使用真正的跑动帧（原 Run 素材 PPU 100 / 画布 512² 未对齐，一直借 Dodge 踏步顶替）。
+            run = Load("Run", RunCount);
             attack = Load("Attack", AttackCount);
             idSkill = Load("Id", IdCount);
             ego = Load("Ego", EgoCount);

@@ -98,6 +98,83 @@ namespace Ring.Abilities
             }
         }
 
+        /// <summary>
+        /// 12-03 规则：未集齐人设时，身体数值按所持各人设特质的数量占比加权求和。
+        /// 返回的 <see cref="Persona"/> 取权重最大的那个人设（并列时取更靠前的一项），
+        /// 供减伤策略 / 形象提示使用；数值全部按权重归一化后相加。
+        /// 权重全为 0 或没有有效项时返回 <paramref name="fallback"/>。
+        /// </summary>
+        public static CharacterStatBlock Blend(
+            IReadOnlyList<CharacterStatBlock> blocks,
+            IReadOnlyList<float> weights,
+            CharacterStatBlock fallback)
+        {
+            if (blocks == null || weights == null)
+            {
+                return fallback;
+            }
+
+            int count = blocks.Count < weights.Count ? blocks.Count : weights.Count;
+            float total = 0f;
+            int dominant = -1;
+            float dominantWeight = 0f;
+            for (int i = 0; i < count; i++)
+            {
+                float weight = weights[i];
+                if (weight <= 0f)
+                {
+                    continue;
+                }
+
+                total += weight;
+                if (weight > dominantWeight)
+                {
+                    dominantWeight = weight;
+                    dominant = i;
+                }
+            }
+
+            if (total <= 0f || dominant < 0)
+            {
+                return fallback;
+            }
+
+            float maxHealth = 0f;
+            float defense = 0f;
+            float damageReduction = 0f;
+            float speed = 0f;
+            float moveSpeed = 0f;
+            float jumpHeight = 0f;
+            float attackInterval = 0f;
+            for (int i = 0; i < count; i++)
+            {
+                float weight = weights[i];
+                if (weight <= 0f)
+                {
+                    continue;
+                }
+
+                CharacterStatBlock block = blocks[i];
+                maxHealth += block.MaxHealth * weight;
+                defense += block.Defense * weight;
+                damageReduction += block.DamageReduction * weight;
+                speed += block.Speed * weight;
+                moveSpeed += block.MoveSpeedCellsPerSecond * weight;
+                jumpHeight += block.JumpHeightCells * weight;
+                attackInterval += block.AttackIntervalSeconds * weight;
+            }
+
+            return new CharacterStatBlock(
+                blocks[dominant].Persona,
+                maxHealth / total,
+                defense / total,
+                AbilityMath.Clamp01(damageReduction / total),
+                speed / total,
+                moveSpeed / total,
+                jumpHeight / total,
+                attackInterval / total);
+        }
+
         /// <summary>五份文档快照，顺序同 <see cref="PersonaIds.All"/>。</summary>
         public static IReadOnlyList<CharacterStatBlock> All
         {

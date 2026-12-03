@@ -61,6 +61,11 @@ namespace Ring.Maps
         private float groundRows = 1f;
 
         [SerializeField]
+        [Tooltip("地面视觉策略。默认 Auto：Ground 上挂了单格地面 tile（竹林/竞技场/钟塔/洞穴）就按 Tiled 铺满整条；"
+                 + "没挂（蒸汽只有井盖、丛林无素材）就只做碰撞，视觉地面来自背景图。不需要手工勾任何开关。")]
+        private GroundVisualMode groundVisual = GroundVisualMode.Auto;
+
+        [SerializeField]
         [Tooltip("背景 Sprite 为空时的兜底尺寸（25 × 12 世界单位）。")]
         private Vector2 fallbackSpriteSize = MapStageBuilder.FallbackSpriteSize;
 
@@ -104,6 +109,12 @@ namespace Ring.Maps
         public float DesignRows
         {
             get { return designRows; }
+        }
+
+        /// <summary>地面视觉策略。Auto（默认）按素材自动判定，ColliderOnly 强制只做碰撞。</summary>
+        public GroundVisualMode GroundVisual
+        {
+            get { return groundVisual; }
         }
 
         private void OnEnable()
@@ -176,7 +187,7 @@ namespace Ring.Maps
             MapStage computed;
             if (!MapStageBuilder.TryApply(
                     cam, transform, background, groundRoot, groundCollider,
-                    designColumns, designRows, groundRows, fallbackSpriteSize, out computed))
+                    designColumns, designRows, groundRows, fallbackSpriteSize, groundVisual, out computed))
             {
                 return;
             }

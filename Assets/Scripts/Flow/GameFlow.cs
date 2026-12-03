@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using Ring.Abilities;
 using Ring.Bells;
+using Ring.Characters;
 using Ring.Combat;
 using Ring.Maps;
 using Ring.UI;
@@ -511,9 +512,9 @@ namespace Ring.Flow
             bool normalPhase = state == MatchState.Collect;
 
             // 修订规则：奖励面板要展示「被击败者的五个能力槽」，必须在 NotifyDeath 收牌 / 清空
-            // Loadout 之前抓快照；淘汰制沿用 B11，不需要快照。
-            List<KillRewardCard> rewardCards = normalPhase && killerId >= 0
-                ? BuildKillRewardCards(character)
+            // Loadout 之前抓快照。收集阶段和淘汰制都要快照：淘汰制的牌会立刻进组件池。
+            List<KillRewardCard> rewardCards = killerId >= 0
+                ? BuildKillRewardCards(character, killerId)
                 : null;
 
             // B3：出现死亡一定触发钟声，且必定为位置钟声；两个都不例外。
@@ -538,9 +539,14 @@ namespace Ring.Flow
                     Debug.Log("[流程] " + character.DisplayName + " 在淘汰赛阵亡，已离场。", this);
                 }
 
-                // B11：胜者从组件池取 1 张牌，或放弃取牌恢复 20% 生命。
-                OfferEliminationReward(killerId, character);
+                // B11 修订：淘汰制也不再走「池取/回20%」的旧二选一，而是和收集阶段共用
+                // 被击败者五槽替换面板（牌已在组件池里，替换时从池中取对应卡）。
                 EvaluateOutcome();
+                if (Flow.State == MatchState.Elimination)
+                {
+                    OfferKillReward(killerId, character, rewardCards);
+                }
+
                 return;
             }
 
@@ -569,7 +575,7 @@ namespace Ring.Flow
                 return;
             }
 
-            if (Flow.State != MatchState.Collect)
+            if (Flow.State != MatchState.Collect && Flow.State != MatchState.Elimination)
             {
                 return;
             }
@@ -593,22 +599,30 @@ namespace Ring.Flow
                 }
             }
 
+            // 12-03 三次修订：即使五槽全部锁定（双方都已集齐）也要弹出面板，
+            // 玩家仍可选择“不替换 · 回血”，不再静默自动结算。
             if (!hasSelectable)
             {
-                HealKillerToFull(killerId);
-                return;
+                Debug.LogWarning("[击杀奖励] 被击败者五槽均不可替换（可能双方都已集齐），仅保留回血选项。");
             }
 
+            bool elimination = Flow.State == MatchState.Elimination;
             bool forPlayer = killerId == PlayerId;
             var offer = new KillRewardOffer(KillRewardKind.ReplaceOrHeal, killerId, killer.DisplayName,
                 victim.Id, victim.DisplayName)
             {
-                Title = "击败 " + victim.DisplayName + " · 选择替换",
-                Description = "时停中：点选被击败者的一张特质/技能，替换自己对应槽位；不替换则恢复至满生命。",
+                Title = (elimination ? "淘汰 " : "击败 ") + victim.DisplayName + " · 选择替换",
+                Description = elimination
+                    ? "时停中：任选一张替换自己对应槽位；牌已在组件池里，被选中的牌从池中移除。不替换则恢复 20% 生命。"
+                    : "时停中：任选一张替换自己对应槽位；被夺方会从总池随机补一张。不替换则恢复至满生命。",
                 ChoiceA = KillRewardChoice.SwapCard,
                 LabelA = "确认替换",
                 ChoiceB = KillRewardChoice.TrackTarget,
                 LabelB = "追踪：" + victim.DisplayName,
+                HealLabel = elimination ? "放弃替换 · 回复 20%" : "放弃替换 · 回复至 100%",
+                HealHint = elimination
+                    ? "时停中：五槽任选一张替换自己的同槽位；牌已在组件池里。不替换则恢复 20% 生命。"
+                    : "时停中：五槽任选一张替换自己的同槽位；被夺方会从总池随机补一张。不替换则恢复至满生命。",
                 DefaultChoice = KillRewardChoice.HealInstead
             };
 
@@ -620,14 +634,22 @@ namespace Ring.Flow
             if (logFlow)
             {
                 Debug.Log("[流程] 击杀替换 " + killer.DisplayName + " 击败 " + victim.DisplayName
-                    + "，可从 5 个能力槽中选一张替换，或回满生命。", this);
+                    + "（killer=" + killerId + " player=" + PlayerId + " state=" + Flow.State
+                    + " selectable=" + hasSelectable + " forPlayer=" + forPlayer + "）。", this);
             }
 
-            killRewardGate.TryOffer(offer, forPlayer);
+            bool opened = killRewardGate.TryOffer(offer, forPlayer);
+            if (forPlayer && !opened && logFlow)
+            {
+                Debug.LogWarning("[流程] 击杀替换面板没有打开：TryOffer 返回 false（检查 KillRewardGate.offerToPlayer 与默认项）。", this);
+            }
         }
 
-        /// <summary>在收牌 / 清空 Loadout 之前，把被击败者的五个能力槽拷成面板行。</summary>
-        private static List<KillRewardCard> BuildKillRewardCards(CharacterInstance victim)
+        /// <summary>
+        /// 在收牌 / 清空 Loadout 之前，把被击败者的五个能力槽拷成面板行。
+        /// 12-03 修订：已集齐人设的牌锁定，既不能被夺走，也不会被胜者的替换顶掉。
+        /// </summary>
+        private List<KillRewardCard> BuildKillRewardCards(CharacterInstance victim, int killerId)
         {
             var rows = new List<KillRewardCard>(AbilitySlots.Count);
             for (int i = 0; i < AbilitySlots.Count; i++)
@@ -638,7 +660,9 @@ namespace Ring.Flow
                     && victim.Loadout != null
                     && victim.Loadout.TryGet(slot, out card)
                     && card.IsValid;
-                rows.Add(new KillRewardCard(slot, hasCard ? card : default, hasCard));
+
+                // 12-03 四次修订：只展示、不锁定；五槽只要有牌就能选。
+                rows.Add(new KillRewardCard(slot, hasCard ? card : default, hasCard, false));
             }
 
             return rows;
@@ -793,10 +817,10 @@ namespace Ring.Flow
                     {
                         if (logFlow)
                         {
-                            Debug.Log("[流程] 替换失败：目标槽位已不可用，改为恢复满生命。", this);
+                            Debug.Log("[流程] 替换失败：目标槽位已不可用，改为回血（玩家满生命 / 人机 10%）。", this);
                         }
 
-                        HealKillerToFull(offer.KillerId);
+                        HealKillerReward(offer.KillerId);
                     }
 
                     break;
@@ -804,7 +828,7 @@ namespace Ring.Flow
                 case KillRewardChoice.HealInstead:
                     if (offer.Kind == KillRewardKind.ReplaceOrHeal)
                     {
-                        HealKillerToFull(offer.KillerId);
+                        HealKillerReward(offer.KillerId);
                     }
                     else
                     {
@@ -838,17 +862,51 @@ namespace Ring.Flow
             KillRewardCard row = offer.Cards[index];
             if (!row.Selectable)
             {
-                return false;
-            }
+                if (logFlow)
+                {
+                    Debug.LogWarning("[击杀替换] 结算失败：第 " + index + " 行不可选（hasCard=" + row.HasCard
+                        + " valid=" + row.Card.IsValid + "）。");
+                }
 
-            IBellParticipant killer = bellSystem.GetParticipant(offer.KillerId);
-            IBellParticipant victim = bellSystem.GetParticipant(offer.VictimId);
-            if (killer == null || victim == null || killer == victim || !killer.IsInPlay)
-            {
                 return false;
             }
 
             AbilityCard card = row.Card;
+            bool elimination = Flow.State == MatchState.Elimination;
+
+            // 普攻不在 BellParticipant 的卡表里，单独走 Loadout 交换（12-03 修订：五槽都可换）。
+            // 淘汰制下被击败者对象可能已被移出场地，所以这一支只依赖胜者自己的装备表。
+            if (card.Slot == AbilitySlot.BasicAttack)
+            {
+                return TryApplyBasicAttackSwap(offer, card, elimination);
+            }
+
+            IBellParticipant killer = bellSystem.GetParticipant(offer.KillerId);
+            if (killer == null || !killer.IsInPlay)
+            {
+                if (logFlow)
+                {
+                    Debug.LogWarning("[击杀替换] 结算失败：找不到胜者或胜者已不在场（killer=" + offer.KillerId + "）。");
+                }
+
+                return false;
+            }
+
+            IBellParticipant victim = bellSystem.GetParticipant(offer.VictimId);
+            bool hasVictim = victim != null && victim != killer;
+
+            // 12-03 六次修订：淘汰制下被击败者可能已经移出场地并从名册注销（或对象被销毁），
+            // 此时牌早已进组件池，仍然允许结算；收集阶段必须找到被击败者才能把牌从对方身上移走。
+            if (!elimination && !hasVictim)
+            {
+                if (logFlow)
+                {
+                    Debug.LogWarning("[击杀替换] 结算失败：收集阶段找不到被击败者（victim=" + offer.VictimId + "）。");
+                }
+
+                return false;
+            }
+
             if (card.Slot == AbilitySlot.Trait)
             {
                 if (killer.Traits.Count >= AbilityLoadout.MaxTraits)
@@ -857,6 +915,24 @@ namespace Ring.Flow
                 }
 
                 var trait = new TraitCard(card.Persona);
+
+                // 淘汰制的牌已经进了组件池，从池里取对应那张；收集阶段从被击败者身上取。
+                if (elimination)
+                {
+                    if (!bellSystem.Runtime.Pool.TryTakeTrait(trait, out _))
+                    {
+                        return false;
+                    }
+
+                    if (killer.AddTrait(trait))
+                    {
+                        return true;
+                    }
+
+                    bellSystem.Runtime.Pool.AddTrait(trait);
+                    return false;
+                }
+
                 if (!victim.RemoveTrait(trait))
                 {
                     return false;
@@ -864,6 +940,7 @@ namespace Ring.Flow
 
                 if (killer.AddTrait(trait))
                 {
+                    GrantVictimReplacement(victim, AbilitySlot.Trait, card.Persona);
                     return true;
                 }
 
@@ -891,34 +968,165 @@ namespace Ring.Flow
                 }
             }
 
-            if (!victim.RemoveSkill(skill))
+            if (elimination)
+            {
+                if (!bellSystem.Runtime.Pool.TryTakeSkill(skill, out _))
+                {
+                    return false;
+                }
+            }
+            else if (!victim.RemoveSkill(skill))
             {
                 return false;
             }
 
             if (hasDisplaced && !killer.RemoveSkill(displaced))
             {
-                victim.AddSkill(skill);
+                ReturnSkillToSender(victim, elimination, skill);
                 return false;
             }
 
             if (killer.AddSkill(skill))
             {
+                if (!elimination)
+                {
+                    GrantVictimReplacement(victim, card.Slot, card.Persona);
+                }
+
                 return true;
             }
 
-            // 回滚：先把旧技能还给胜者，再把牌还给被击败者。
+            // 回滚：先把旧技能还给胜者，再把牌还给被击败者 / 组件池。
             if (hasDisplaced)
             {
                 killer.AddSkill(displaced);
             }
 
-            victim.AddSkill(skill);
+            ReturnSkillToSender(victim, elimination, skill);
             return false;
         }
 
-        /// <summary>修订规则的回血分支：直接恢复至满生命（不是 B11 的 20%）。</summary>
-        private void HealKillerToFull(int killerId)
+        /// <summary>替换失败时把技能卡放回来源（组件池或原持有者）。</summary>
+        private void ReturnSkillToSender(IBellParticipant victim, bool elimination, SkillCard skill)
+        {
+            if (elimination)
+            {
+                if (bellSystem != null && bellSystem.Runtime != null)
+                {
+                    bellSystem.Runtime.Pool.AddSkill(skill);
+                }
+
+                return;
+            }
+
+            victim.AddSkill(skill);
+        }
+
+        /// <summary>
+        /// 普攻槽的夺取：胜者的普攻换成被击败者的普攻；收集阶段被击败者从五人设普攻池随机补一张，
+        /// 淘汰制不再补（被击败者已出局）。普攻不参与 BellParticipant 的卡表，只能直接改 AbilityLoadout。
+        /// </summary>
+        private bool TryApplyBasicAttackSwap(KillRewardOffer offer, AbilityCard taken, bool elimination)
+        {
+            if (spawner == null)
+            {
+                return false;
+            }
+
+            CharacterInstance killerChar = spawner.FindCharacter(offer.KillerId);
+            CharacterInstance victimChar = spawner.FindCharacter(offer.VictimId);
+            bool needVictim = !elimination;
+            if (killerChar == null || killerChar.Loadout == null
+                || (needVictim && (victimChar == null || victimChar.Loadout == null)))
+            {
+                Debug.LogWarning("[击杀替换] 普攻交换失败：找不到胜者/被击败者（killer=" + offer.KillerId
+                    + " victim=" + offer.VictimId + "）。");
+                return false;
+            }
+
+            AbilityCard oldBasic = default;
+            killerChar.Loadout.TryGet(AbilitySlot.BasicAttack, out oldBasic);
+            killerChar.Loadout.RemoveSlot(AbilitySlot.BasicAttack);
+            if (!killerChar.Loadout.TryAdd(new AbilityCard(taken.Persona, AbilitySlot.BasicAttack), out _))
+            {
+                if (oldBasic.IsValid)
+                {
+                    killerChar.Loadout.TryAdd(oldBasic, out _);
+                }
+
+                Debug.LogWarning("[击杀替换] 普攻交换失败：胜者装备表拒绝 " + taken.ToDisplayName() + "。");
+                return false;
+            }
+
+            Debug.Log("[击杀替换] 普攻交换：" + (oldBasic.IsValid ? oldBasic.ToDisplayName() : "空")
+                + " → " + taken.ToDisplayName() + "（胜者 " + offer.KillerId + "）。");
+
+            if (!elimination)
+            {
+                victimChar.Loadout.RemoveSlot(AbilitySlot.BasicAttack);
+                victimChar.Loadout.TryAdd(
+                    new AbilityCard(PickPersonaExcept(taken.Persona), AbilitySlot.BasicAttack), out _);
+            }
+
+            return true;
+        }
+
+        /// <summary>
+        /// 牌被夺走后，被夺方从总池随机补一张同槽位、不同人设的牌（特质 / 技能 / 普攻）。
+        /// 这样击杀替换是真正的「交换」，被击败者不会越打越空。
+        /// </summary>
+        private void GrantVictimReplacement(IBellParticipant victim, AbilitySlot slot, PersonaId takenPersona)
+        {
+            if (victim == null)
+            {
+                return;
+            }
+
+            int start = RandomSource.Next(PersonaIds.Count);
+            for (int i = 0; i < PersonaIds.Count; i++)
+            {
+                PersonaId persona = PersonaIds.All[(start + i) % PersonaIds.Count];
+                if (persona == takenPersona)
+                {
+                    continue;
+                }
+
+                if (slot == AbilitySlot.Trait)
+                {
+                    if (victim.AddTrait(new TraitCard(persona)))
+                    {
+                        return;
+                    }
+                }
+                else if (slot.IsSkill())
+                {
+                    if (victim.AddSkill(new SkillCard(persona, slot.ToSkillTier())))
+                    {
+                        return;
+                    }
+                }
+            }
+        }
+
+        private PersonaId PickPersonaExcept(PersonaId excluded)
+        {
+            int start = RandomSource.Next(PersonaIds.Count);
+            for (int i = 0; i < PersonaIds.Count; i++)
+            {
+                PersonaId persona = PersonaIds.All[(start + i) % PersonaIds.Count];
+                if (persona != excluded)
+                {
+                    return persona;
+                }
+            }
+
+            return excluded;
+        }
+
+        /// <summary>
+        /// 修订规则的回血分支：收集阶段玩家回满、人机回 10%；淘汰赛维持 B11 的 20% 不变（12-03 修订）。
+        /// </summary>
+        private void HealKillerReward(int killerId)
         {
             if (spawner == null)
             {
@@ -931,10 +1139,17 @@ namespace Ring.Flow
                 return;
             }
 
-            killer.Heal(killer.MaxHealth);
+            bool isPlayer = killerId == PlayerId;
+            bool elimination = Flow.State == MatchState.Elimination;
+            float ratio = elimination
+                ? (bellSystem != null ? bellSystem.EliminationHealPercent : 0.20f)
+                : (isPlayer ? 1f : 0.10f);
+            float amount = killer.MaxHealth * Mathf.Clamp01(ratio);
+            killer.Heal(amount);
             if (logFlow)
             {
-                Debug.Log("[流程] " + killer.DisplayName + " 放弃替换，恢复至满生命。", this);
+                Debug.Log("[流程] " + killer.DisplayName + " 放弃替换，恢复 "
+                    + Mathf.RoundToInt(amount) + " 生命（" + (elimination ? "淘汰赛：20%" : isPlayer ? "玩家：满生命" : "人机：10%") + "）。", this);
             }
         }
 

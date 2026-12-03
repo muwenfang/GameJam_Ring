@@ -33,6 +33,8 @@ namespace Ring.UI
     /// - 顶层画布 TopCanvas（场景里手工搭的 Canvas：常驻激活 + 常驻置顶，承载设置 / 结算 / 改键等顶层界面）
     /// - 设置面板 SettingPanel（挂在 TopCanvas 下，场景里存成激活，运行时由 HideSettings 收起）
     /// - HUD（场景里手工搭的 BattleHud，挂在 HudCanvas；找不到才运行时搭）
+    /// - 角色面板（基础属性 + 五槽能力与描述）：场景里有就复用，没有则在 TopCanvas 下运行时搭一套，
+    ///   自带左下角「角色」按钮与 Tab 快捷键；打开时暂停
     /// - 结算（运行时搭：胜利 / 失败 + 返回主菜单）
     ///
     /// 场景约定（名字对上就能自动找到，也可以在 Inspector 里手动拖）：
@@ -144,6 +146,12 @@ namespace Ring.UI
         [Tooltip("战斗 HUD（左右血条 + 状态栏 + 钟声倒计时/回合数）。留空时先在场景里找，找不到再运行时搭一套。")]
         private BattleHud battleHud;
 
+        [Header("角色面板（可选）")]
+        [SerializeField]
+        [Tooltip("角色面板（基础属性 + 五槽能力与描述）。留空时先在场景里找，找不到且 autoBuildCharacterSheet 打开时"
+            + "在 TopCanvas 下运行时搭一套；它自带一个「角色」打开按钮（场景里名为 CharacterSheet 的按钮会优先复用）。")]
+        private CharacterSheetPanel characterSheet;
+
         [SerializeField]
         [Tooltip("HUD 所在的根 Canvas（场景里名为 HudCanvas）；留空时从 battleHud 往上找。"
             + "场景里这个 Canvas 常常存成未激活，只在激活 BattleHud 是画不出来的，所以显示 HUD 时要连它一起激活。")]
@@ -164,6 +172,10 @@ namespace Ring.UI
         [SerializeField]
         [Tooltip("是否在运行时自动搭建 HUD 与结算面板（主菜单用场景里手工搭的 Canvas，不再自动生成）。")]
         private bool autoBuildUi = true;
+
+        [SerializeField]
+        [Tooltip("场景里没有角色面板时，运行时在 TopCanvas 下兜底搭一套（含左下角的「角色」按钮）。")]
+        private bool autoBuildCharacterSheet = true;
 
         [SerializeField]
         [Tooltip("编辑器里发现场景没有 MatchSpawner 时，运行时临时补一个（用角色总表资产）。打包后不会补，只报警告。")]
@@ -238,6 +250,7 @@ namespace Ring.UI
             ResolveTopCanvas();
             ResolveMenuReferences();
             ResolveBattleReferences();
+            EnsureCharacterSheet();
 
             if (autoBuildUi)
             {
@@ -283,7 +296,10 @@ namespace Ring.UI
 
             // 改键面板开着时，Esc 归它（先取消捕捉、再关面板），不能同时当成「打开设置」。
             bool consumedByKeyBindings = keyBindingPanel != null && keyBindingPanel.IsOpen && keyBindingPanel.TickInput();
-            if (!consumedByKeyBindings)
+
+            // 角色面板同理：开着时 Esc 先关它；关闭的同一帧也算它吃掉，避免「关面板 + 弹设置」连做两件事。
+            bool consumedBySheet = characterSheet != null && characterSheet.TickInput();
+            if (!consumedByKeyBindings && !consumedBySheet)
             {
                 HandleSettingsHotkey();
             }
@@ -362,6 +378,37 @@ namespace Ring.UI
             // 画布里若有「无贴图 + 不透明 + 铺满全屏」的占位纯色底图，开局一显示就会盖住地图与角色。
             // 这类底图通常是搭界面时的临时背景（如 bg1），运行时关掉，避免污染战场。
             DisableBattleBackdrops();
+        }
+
+        /// <summary>
+        /// 角色面板：场景里有就复用（拖进 Inspector 或按类型找到），没有就在 TopCanvas 下运行时搭一套。
+        /// 面板自带「角色」打开按钮（左下角）与 Tab 快捷键；这里只保证它存在。
+        /// </summary>
+        private void EnsureCharacterSheet()
+        {
+            if (characterSheet == null)
+            {
+                characterSheet = FindObjectOfType<CharacterSheetPanel>(true);
+            }
+
+            if (characterSheet != null || !autoBuildCharacterSheet)
+            {
+                return;
+            }
+
+            Transform parent = topCanvas != null ? topCanvas.transform : null;
+            if (parent == null)
+            {
+                Debug.LogWarning(
+                    "[界面] 没有 TopCanvas，角色面板没地方挂（需要一个 Screen Space - Overlay 的顶层画布）。", this);
+                return;
+            }
+
+            characterSheet = CharacterSheetPanel.Create(parent);
+            if (logUi)
+            {
+                Debug.Log("[界面] 运行时搭好了角色面板（挂在 " + parent.name + " 下，左下角「角色」按钮 / Tab 打开）。", this);
+            }
         }
 
         /// <summary>
