@@ -402,11 +402,13 @@ namespace Ring.UI
             }
 
             DerivedAbilityStats derived = player.Derived;
-            AbilityLoadout loadout = player.Loadout;
-            var builder = new StringBuilder(320);
+            var builder = new StringBuilder(220);
 
-            AppendStat(builder, "姓名", player.DisplayName);
-            AppendStat(builder, "人设", PersonaIds.ToChineseName(player.TraitPersona));
+            // 人设只按「是否集齐」显示：特质可以混着捡，没凑满一套时装成某个人的名字会误导。
+            // 集齐口径与钟声一致（特质 + 三档技能，不含普攻），即 HasCompleteSet。
+            AppendStat(builder, "人设", player.HasCompleteSet
+                ? PersonaIds.ToChineseName(player.CompletedPersona)
+                : "未集齐");
             AppendStat(builder, "生命", Mathf.CeilToInt(player.CurrentHealth) + " / " + Mathf.CeilToInt(player.MaxHealth));
             AppendStat(builder, "攻击", AbilityMath.Number(derived.BasicAttackDamage));
             AppendStat(builder, "攻击间隔", AbilityMath.Number(derived.AttackIntervalSeconds) + " 秒");
@@ -414,19 +416,6 @@ namespace Ring.UI
                 + "（减伤 " + AbilityMath.Percent(derived.DamageReduction) + "）");
             AppendStat(builder, "移速", AbilityMath.Number(derived.MoveSpeedCellsPerSecond) + " 格/秒");
             AppendStat(builder, "跳跃", AbilityMath.Number(derived.JumpHeightCells) + " 格");
-
-            int traits = loadout != null ? loadout.CountTraits() : 0;
-            AppendStat(builder, "特质", traits + " 张" + (player.HasCompleteSet ? " · 已集齐" : " · 未集齐"));
-
-            if (loadout != null && traits > 0)
-            {
-                // 集齐口径与钟声一致（特质 + 三档技能，不含普攻），缺什么直接写出来。
-                AppendStat(builder, "进度", loadout.DescribeProgress(player.TraitPersona));
-            }
-            else
-            {
-                AppendStat(builder, "进度", "还没有特质，先找一口钟");
-            }
 
             return builder.ToString();
         }

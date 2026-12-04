@@ -964,12 +964,21 @@ namespace Ring.Abilities
                         break;
 
                     case PersonaId.Spartan:
+                    {
                         defenseFlat += definition.DefenseFlatBonus;
                         // 「每秒恢复 3% 生命」按生命上限的百分比结算，复制体（生命 −20%）同步缩水；
                         // 固定值 HealPerSecond 仍保留，供别的特质/技能使用。
-                        regen += definition.HealPerSecond
-                                 + maxHealth * Math.Max(0f, definition.HealPercentPerSecond);
+                        float percentPerSecond = Math.Max(0f, definition.HealPercentPerSecond);
+                        float incompletePercent = Math.Max(0f, definition.HealPercentPerSecondIncomplete);
+                        // 12-04 修订：未集齐斯巴达整套（特质 + 本我/自我/超我，与 B13/B14 同口径）时只回 2%。
+                        if (incompletePercent > 0f && !loadout.HasCompleteSet(card.Persona))
+                        {
+                            percentPerSecond = incompletePercent;
+                        }
+
+                        regen += definition.HealPerSecond + maxHealth * percentPerSecond;
                         break;
+                    }
 
                     case PersonaId.Ranger:
                         rangeOverride = Math.Max(rangeOverride, definition.RangeCells);

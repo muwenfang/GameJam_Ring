@@ -30,7 +30,7 @@ BUNDLES = [
         "scale": 0.4,
         "groups": [
             ("Idle", "Idle", "Default_Idle_", 1),
-            ("Run", "Run", "Default_Run_", 6),
+            ("Run", "Run", "Default_Run_", 9),
             ("Jump", "Jump", "Default_Jump_", 7),
             ("Dodge", "Dodge", "Default_Dodge_", 7),
         ],

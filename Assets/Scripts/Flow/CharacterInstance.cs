@@ -737,7 +737,7 @@ namespace Ring.Flow
             combat.OwnerId = id;
             combat.Reset();
 
-            // 12-03 修订：玩家攻击力 +10%（常驻倍率，不随状态过期）。
+            // 12-04 修订：玩家攻击力 +20%（常驻倍率，不随状态过期）。
             if (isPlayer)
             {
                 combat.Status.BaseDamageDealtMultiplier = CharacterBalance.PlayerOutgoingDamageMultiplier;

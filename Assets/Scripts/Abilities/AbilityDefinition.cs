@@ -128,6 +128,13 @@ namespace Ring.Abilities
         /// </summary>
         public float HealPercentPerSecond;
 
+        /// <summary>
+        /// **未集齐该人设整套**时的每秒回复百分比（斯巴达韧性：集齐 3% / 未集齐 2%，此处填 0.02）。
+        /// 填 0 表示「未集齐也沿用 <see cref="HealPercentPerSecond"/>」，与旧资产行为一致。
+        /// 「集齐」口径与钟声 B13/B14 相同：特质 + 本我/自我/超我 四格同人设（不含普攻）。
+        /// </summary>
+        public float HealPercentPerSecondIncomplete;
+
         public float ShieldAmount;
         public float ShieldSeconds;
 
@@ -268,6 +275,7 @@ namespace Ring.Abilities
             HealAmount = other.HealAmount;
             HealPerSecond = other.HealPerSecond;
             HealPercentPerSecond = other.HealPercentPerSecond;
+            HealPercentPerSecondIncomplete = other.HealPercentPerSecondIncomplete;
             ShieldAmount = other.ShieldAmount;
             ShieldSeconds = other.ShieldSeconds;
             DamageReductionBonus = other.DamageReductionBonus;
@@ -476,6 +484,13 @@ namespace Ring.Abilities
             if (HealPerSecond > 0f && DurationSeconds <= 0f && Slot.IsSkill())
             {
                 report.Info(context, "持续回血但持续时间为 0，会按一次性处理。");
+            }
+
+            if (HealPercentPerSecondIncomplete > HealPercentPerSecond && HealPercentPerSecond > 0f)
+            {
+                report.Warn(context, "未集齐时的每秒回复高于集齐时（"
+                    + (HealPercentPerSecondIncomplete * 100f).ToString("0.##") + "% > "
+                    + (HealPercentPerSecond * 100f).ToString("0.##") + "%），可能填反了。");
             }
 
             if (MoveSpeedMultiplier > 0f && AbilityMath.Approximately(MoveSpeedMultiplier, 1f))

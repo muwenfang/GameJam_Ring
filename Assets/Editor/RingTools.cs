@@ -3,6 +3,7 @@ using UnityEngine;
 using UnityEngine.EventSystems;
 using UnityEngine.UI;
 using Ring.Abilities;
+using Ring.Audio;
 using Ring.Bells;
 using Ring.Characters;
 using Ring.Core;
@@ -86,6 +87,18 @@ namespace Ring.EditorTools
             else
             {
                 tuning.CollectIssues(report);
+            }
+
+            // 动作音效：四个槽位是否都绑了音频（缺了只是静音，不阻塞战斗）。
+            SfxLibrary sfxLibrary = AssetDatabase.LoadAssetAtPath<SfxLibrary>(SfxLibrary.DefaultAssetPath);
+            if (sfxLibrary == null)
+            {
+                report.Warn("音效库", "找不到 " + SfxLibrary.DefaultAssetPath
+                    + "；动作音效会静默。请用「钟声/音效/从素材生成音效库」。");
+            }
+            else
+            {
+                sfxLibrary.CollectIssues(report);
             }
 
             Debug.Log("【钟声】数据校验\n" + report.ToText());

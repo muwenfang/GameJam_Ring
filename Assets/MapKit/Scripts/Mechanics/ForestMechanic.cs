@@ -2,6 +2,7 @@
 // 成批数量约为场内 25 格的 20%，散落随机、不连成 4 株以上。（抓取/缠绕需角色参与，纯地图演示不含）
 using System.Collections;
 using System.Collections.Generic;
+using Ring.Audio;
 using UnityEngine;
 
 namespace MapKitTest
@@ -57,6 +58,8 @@ namespace MapKitTest
                 yield return new WaitForSeconds(cfg.forest.batchInterval.Random());
                 var cells = PickCells();
                 Debug.Log("[机制验证] 层林生长批次#" + (++batchCount) + " 格=" + string.Join(",", cells));
+                // 一整批藤蔓只响一声：每株都响会变成连续沙沙声，反而听不出「这一波冒芽了」。
+                SfxPlayer.Play(SfxCue.VineEntangle);
                 lastEvent = "生长" + cells.Count + "株";
                 foreach (int c in cells) StartCoroutine(GrowPlant(c));
             }

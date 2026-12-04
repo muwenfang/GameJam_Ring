@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using Ring.Audio;
 using Ring.Combat;
 using UnityEngine;
 
@@ -300,8 +301,11 @@ namespace Ring.Flow
                 return;
             }
 
+            // 口径必须和 Update 里真正加位移的条件一致（含 movementLocked）：
+            // 否则施法前摇 / 冲刺锁住时，人物原地不动却一直播跑步分镜，看起来像「卡住但还在跑」。
             bool moving = moveInput.SqrMagnitude > CombatMath.Epsilon
                           && !IsDodging
+                          && !movementLocked
                           && !instance.Combat.Immobile
                           && !instance.Derived.Immobile;
             instance.NotifyVisualMoving(moving);
@@ -482,6 +486,8 @@ namespace Ring.Flow
             launchVelocity = Vec2.Zero;
             // 跳跃分镜也在这里推给形象：AI 的 Jump 动作只调用本方法，不经过 PlayerMotor。
             instance.NotifyVisualJump();
+            // 破风音：玩家全额、人机压低（五人同屏时人机音效很容易盖掉玩家自己的反馈）。
+            SfxPlayer.Play(SfxCue.Whoosh, instance.IsPlayer ? 0.55f : 0.35f, 1.18f);
             if (logActions)
             {
                 Debug.Log("[" + instance.DisplayName + "] 跳跃 " + height + " 格", this);
@@ -528,6 +534,8 @@ namespace Ring.Flow
             dodgeReadyTime = Time.time + Mathf.Max(0.1f, dodgeCooldownSeconds);
             dodgeInvulnerableUntil = Time.time + Mathf.Max(0f, dodgeInvulnerabilitySeconds);
             instance.GrantInvulnerability(Mathf.Max(0f, dodgeInvulnerabilitySeconds));
+            // 翻滚破风：比跳跃略沉一点（音高 0.95），听感上区分「贴地滚」与「起跳」。
+            SfxPlayer.Play(SfxCue.Whoosh, instance.IsPlayer ? 0.7f : 0.45f, 0.95f);
             if (logActions)
             {
                 Debug.Log("[" + instance.DisplayName + "] 闪避", this);

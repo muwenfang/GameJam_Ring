@@ -95,8 +95,11 @@ namespace Ring.Flow
             bool dodged = input.DodgePressed && body.RequestDodge(move);
             body.SetMoveInput(move, updateFacing: !actionPlaying && !body.IsDodging);
 
+            // 和 CombatBody 实际会不会动保持一致：施法锁 / 冲刺锁期间不出跑步分镜，
+            // 避免「脚不动、跑步动画照播」这种看起来像卡死的表现。
             bool moving = move.SqrMagnitude > CombatMath.Epsilon
                           && !body.IsDodging
+                          && !body.MovementLocked
                           && !instance.Combat.Immobile && !instance.Derived.Immobile;
             SetAnimationsMoving(moving);
 

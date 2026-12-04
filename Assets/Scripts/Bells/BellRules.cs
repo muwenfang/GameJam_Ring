@@ -20,8 +20,11 @@ namespace Ring.Bells
         /// <summary>B12：复制体的生命与防御比本体低 20%（即 ×0.8）。</summary>
         public const float DefaultCloneMultiplier = 0.8f;
 
-        /// <summary>B11：淘汰时若选择放弃夺取，恢复 20% 生命。</summary>
+        /// <summary>B11：淘汰时若选择放弃夺取，恢复 20% 生命（玩家基准值）。</summary>
         public const float DefaultEliminationHealPercent = 0.2f;
+
+        /// <summary>B11：淘汰时人机放弃夺取的回血比例，12-04 修订为 5%（原与玩家同为 20%）。</summary>
+        public const float DefaultEliminationAiHealPercent = 0.05f;
 
         /// <summary>B8：普通阶段固定 3 场 1v1。</summary>
         public const int DefaultMatchCount = 3;
@@ -44,8 +47,11 @@ namespace Ring.Bells
         /// <summary>B12 复制体的防御倍率。</summary>
         public float CloneDefenseMultiplier = DefaultCloneMultiplier;
 
-        /// <summary>B11 放弃夺取时的回血比例（满血的 20%）。</summary>
+        /// <summary>B11 放弃夺取时的回血比例（玩家，满血的 20%）。</summary>
         public float EliminationHealPercent = DefaultEliminationHealPercent;
+
+        /// <summary>B11 放弃夺取时的回血比例（人机，满血的 5%）。</summary>
+        public float EliminationAiHealPercent = DefaultEliminationAiHealPercent;
 
         /// <summary>普通阶段每场 1v1 的对数，B8 的 3 场。</summary>
         public int MatchCount = DefaultMatchCount;
@@ -73,6 +79,7 @@ namespace Ring.Bells
             CloneHealthMultiplier = other.CloneHealthMultiplier;
             CloneDefenseMultiplier = other.CloneDefenseMultiplier;
             EliminationHealPercent = other.EliminationHealPercent;
+            EliminationAiHealPercent = other.EliminationAiHealPercent;
             MatchCount = other.MatchCount;
             PreserveCardCounts = other.PreserveCardCounts;
         }
@@ -114,6 +121,11 @@ namespace Ring.Bells
             if (EliminationHealPercent < 0f || EliminationHealPercent > 1f)
             {
                 report.Warn("BellRules.EliminationHealPercent", "B11 回血比例应在 [0,1] 之间，当前为 " + EliminationHealPercent);
+            }
+
+            if (EliminationAiHealPercent < 0f || EliminationAiHealPercent > 1f)
+            {
+                report.Warn("BellRules.EliminationAiHealPercent", "B11 人机回血比例应在 [0,1] 之间，当前为 " + EliminationAiHealPercent);
             }
         }
     }

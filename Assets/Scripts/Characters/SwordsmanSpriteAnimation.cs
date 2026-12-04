@@ -499,44 +499,68 @@ namespace Ring.Characters
         {
             float frameTime = 1f / Mathf.Max(0.1f, attackFramesPerSecond);
 
-            for (int i = 0; i < attackTimeline.Length; i++)
+            try
             {
-                ApplyFrame(attackFrames[attackTimeline[i]], attackFeetOffsetPixels);
-                if (attackTimeline[i] == impactFrameIndex)
+                for (int i = 0; i < attackTimeline.Length; i++)
                 {
-                    FireImpact();
+                    ApplyFrame(attackFrames[attackTimeline[i]], attackFeetOffsetPixels);
+                    if (attackTimeline[i] == impactFrameIndex)
+                    {
+                        FireImpact();
+                    }
+
+                    yield return new WaitForSeconds(frameTime);
                 }
-
-                yield return new WaitForSeconds(frameTime);
             }
-
-            // 兜底：时间轴里若没有命中帧（参数被改坏），也要保证结算不被吞掉。
-            FireImpact();
-            actionRoutine = null;
-            dashing = false;
-            ResumeLocomotion();
+            finally
+            {
+                // 兜底：命中回调里若抛异常，原实现会在 actionRoutine = null 之前死掉，
+                // IsActing 就永久为 true —— 施法移动锁再也放不掉，玩家卡死。
+                FinishActionRoutine();
+                dashing = false;
+                ResumeLocomotion();
+            }
         }
 
         private System.Collections.IEnumerator DashSequence()
         {
             float frameTime = 1f / Mathf.Max(0.1f, dashFramesPerSecond);
 
-            for (int i = 0; i < dashTimeline.Length; i++)
+            try
             {
-                ApplyFrame(dashFrames[dashTimeline[i]], dashFeetOffsetPixels);
-                if (dashTimeline[i] == dashImpactFrameIndex)
+                for (int i = 0; i < dashTimeline.Length; i++)
                 {
-                    FireImpact();
-                }
+                    ApplyFrame(dashFrames[dashTimeline[i]], dashFeetOffsetPixels);
+                    if (dashTimeline[i] == dashImpactFrameIndex)
+                    {
+                        FireImpact();
+                    }
 
-                yield return new WaitForSeconds(frameTime);
+                    yield return new WaitForSeconds(frameTime);
+                }
+            }
+            finally
+            {
+                FinishActionRoutine();
+                dashing = false;
+                dodging = false;
+                ResumeLocomotion();
+            }
+        }
+
+        /// <summary>动作收尾：补发未结算的命中并把 actionRoutine 清空，异常也不能跳过这一步。</summary>
+        private void FinishActionRoutine()
+        {
+            try
+            {
+                FireImpact();
+            }
+            catch (System.Exception exception)
+            {
+                Debug.LogException(exception, this);
             }
 
-            FireImpact();
             actionRoutine = null;
-            dashing = false;
-            dodging = false;
-            ResumeLocomotion();
         }
 
         /// <summary>

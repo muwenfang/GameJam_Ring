@@ -1,6 +1,7 @@
 using System.Collections;
 using System.Collections.Generic;
 using Ring.Abilities;
+using Ring.Audio;
 using Ring.Bells;
 using Ring.Characters;
 using Ring.Combat;
@@ -88,6 +89,8 @@ namespace Ring.Flow
         private SteamMechanicSpriteAnimation steamAnimation;
         private ClockmakerSpriteAnimation clockmakerAnimation;
         private DefaultCharacterSpriteAnimation defaultAnimation;
+        private SwordsmanSwordDomain swordDomain;
+        private readonly List<int> resolvedTargets = new List<int>(8);
         private Sprite[] arrowFrames;
         private bool arrowFramesLoaded;
         private float projectileTime;
@@ -123,11 +126,22 @@ namespace Ring.Flow
         private bool castInterruptible;
         private bool subscribedToDamage;
 
+        /// <summary>是否挂着「逆时」回滚事件（致死一击被撤销时的音效）。</summary>
+        private AbilityRuntime rewoundSource;
+
         /// <summary>本组件是否正握着移动锁（用于动画播完后精确释放）。</summary>
         private bool castMovementLocked;
 
         /// <summary>这一轮施法是否点亮了游侠治疗光晕（光晕比治疗分镜长，必须一起等完）。</summary>
         private bool castWaitsForHalo;
+
+        /// <summary>移动锁已经握了多久；超过 CastLockWatchdogSeconds 就强制解锁，防止动画卡死把人永久钉住。</summary>
+        private float castLockHeldSeconds;
+
+        private const float CastLockWatchdogSeconds = 2.5f;
+
+        /// <summary>小到这个量级的帧时长只可能是暂停（timeScale=0），不能用来推进冲刺位移。</summary>
+        private const float MinDashStepSeconds = 0.0001f;
 
         /// <summary>前摇中：输入已锁、伤害尚未落地。</summary>
         public bool IsCasting => castPhase == CastPhase.Windup;
@@ -152,12 +166,55 @@ namespace Ring.Flow
             body = GetComponent<CombatBody>();
         }
 
+        private void OnEnable()
+        {
+            if (instance == null)
+            {
+                instance = GetComponent<CharacterInstance>();
+            }
+
+            // 「逆时」是特质，不经过 Cast()：致死一击被撤销的那一刻在这里发声。
+            EnsureRewindSubscription();
+        }
+
+        /// <summary>
+        /// 订阅「逆时」回滚事件。能力运行时由 <c>CharacterInstance.Initialize</c> 在 Awake 之后才创建，
+        /// 所以不能只在 OnEnable 里订阅一次；Update 里比对引用，换了运行时（重开局/重建）会重新挂上。
+        /// </summary>
+        private void EnsureRewindSubscription()
+        {
+            AbilityRuntime current = instance != null ? instance.Abilities : null;
+            if (current == rewoundSource)
+            {
+                return;
+            }
+
+            if (rewoundSource != null)
+            {
+                rewoundSource.Rewound -= HandleRewound;
+            }
+
+            rewoundSource = current;
+            if (rewoundSource != null)
+            {
+                rewoundSource.Rewound += HandleRewound;
+            }
+        }
+
+        /// <summary>逆时抵消致死一击：表盘回拨音。</summary>
+        private void HandleRewound()
+        {
+            SfxPlayer.Play(SfxCue.SkillClockReverse, instance != null && instance.IsPlayer ? 0.9f : 0.6f);
+        }
+
         private void Update()
         {
             if (instance == null)
             {
                 return;
             }
+
+            EnsureRewindSubscription();
 
             // 弹道属于世界，不随施法者死亡而冻结。
             if (projectiles.Count > 0)
@@ -408,6 +465,7 @@ namespace Ring.Flow
         private void LockMovementForCast()
         {
             castMovementLocked = true;
+            castLockHeldSeconds = 0f;
             if (body != null)
             {
                 body.SetMovementLocked(true);
@@ -432,19 +490,44 @@ namespace Ring.Flow
         /// <summary>
         /// 整段施法动画播完才恢复移动：命中帧只结束前摇，收招帧仍属于这次施法。
         /// 后摇计时只限制「不能接下一个动作」，不提前放行移动。
+        /// 解锁条件依赖序列帧动画自然播完，所以额外加看门狗：动画协程万一卡住，
+        /// 玩家会永远动不了也放不出技能（只能靠死亡解锁），这里兜底强制恢复。
         /// </summary>
         private void TickCastMovementLock()
         {
-            if (!castMovementLocked || castPhase == CastPhase.Windup)
+            if (!castMovementLocked)
             {
                 return;
             }
 
-            if (IsCastAnimationPlaying())
+            castLockHeldSeconds += Time.deltaTime;
+
+            if (castLockHeldSeconds < CastLockWatchdogSeconds)
             {
+                if (castPhase == CastPhase.Windup)
+                {
+                    return;
+                }
+
+                if (IsCastAnimationPlaying())
+                {
+                    return;
+                }
+
+                ReleaseMovementLock();
                 return;
             }
 
+            Debug.LogWarning("[技能] 移动锁超过 " + CastLockWatchdogSeconds + "s 未释放，强制解锁：" + activeCastName, this);
+            if (windupRoutine != null)
+            {
+                StopCoroutine(windupRoutine);
+                windupRoutine = null;
+            }
+
+            castPhase = CastPhase.Idle;
+            castEffectResolved = false;
+            CancelCasterAction();
             ReleaseMovementLock();
         }
 
@@ -579,6 +662,12 @@ namespace Ring.Flow
         private void OnDisable()
         {
             UnsubscribeDamage();
+            if (rewoundSource != null)
+            {
+                rewoundSource.Rewound -= HandleRewound;
+                rewoundSource = null;
+            }
+
             if (windupRoutine != null)
             {
                 StopCoroutine(windupRoutine);
@@ -735,6 +824,7 @@ namespace Ring.Flow
             }
 
             ApplyStance(definition, slot);
+            PlaySkillCue(definition, slot);
             BeginCastSession(activation, slot);
             ExecuteAbility(activation, slot, castSerial);
 
@@ -799,6 +889,45 @@ namespace Ring.Flow
             {
                 instance.Abilities.CancelModifiers(slot);
             }
+        }
+
+        /// <summary>
+        /// 技能起手的动作音效。槽位由 <see cref="AbilitySfxMap"/> 按「技能所属人设 + 槽位」决定，
+        /// 没配到的（剑意/敛息/绝对防御/狂战/自然恩赐/缚地荆棘/高性能模式）保持安静：
+        /// 增益与防御招式配音反而分不清这一下是打人还是加 buff。
+        /// </summary>
+        private void PlaySkillCue(AbilityDefinition definition, AbilitySlot slot)
+        {
+            if (definition == null)
+            {
+                return;
+            }
+
+            SfxCue cue = AbilitySfxMap.ForSkill(definition.Persona, slot);
+            if (cue == SfxCue.None)
+            {
+                return;
+            }
+
+            // 技能音量比平A 略低：技能动画本身更长，起手音太重会盖住命中反馈。
+            SfxPlayer.Play(cue, instance != null && instance.IsPlayer ? 0.85f : 0.55f);
+        }
+
+        /// <summary>命中帧补音：只有配了第二段的招式（钟表师催龄：扔表 → 命中时表盘狂转）才响。</summary>
+        private void PlayImpactCue(AbilityDefinition definition, AbilitySlot slot)
+        {
+            if (definition == null)
+            {
+                return;
+            }
+
+            SfxCue cue = AbilitySfxMap.ForImpact(definition.Persona, slot);
+            if (cue == SfxCue.None)
+            {
+                return;
+            }
+
+            SfxPlayer.Play(cue, instance != null && instance.IsPlayer ? 0.85f : 0.6f);
         }
 
         private void ExecuteAbility(AbilityActivation activation, AbilitySlot slot, int serial)
@@ -932,11 +1061,15 @@ namespace Ring.Flow
 
             // 朝向在「按下瞬间」锁定：结算要等前摇结束，届时走位可能已经改了朝向。
             Vec2 aimedDirection = GetAimDirection();
-            System.Action resolve = GuardEffect(serial, () => ResolveShape(definition, aimedDirection,
-                definition.Damage, DamageTags.Skill,
-                definition.KnockbackCells, definition.SlowPercent, definition.SlowSeconds,
-                definition.StunSeconds, definition.RootSeconds, definition.DamageTakenBonusPercent,
-                EffectDuration(definition)));
+            System.Action resolve = GuardEffect(serial, () =>
+            {
+                PlayImpactCue(definition, slot);
+                ResolveShape(definition, aimedDirection,
+                    definition.Damage, DamageTags.Skill,
+                    definition.KnockbackCells, definition.SlowPercent, definition.SlowSeconds,
+                    definition.StunSeconds, definition.RootSeconds, definition.DamageTakenBonusPercent,
+                    EffectDuration(definition));
+            });
 
             ClockmakerSpriteAnimation clockmaker = ClockmakerAnimation;
             if (clockmaker != null && definition.Persona == PersonaId.Clockmaker)
@@ -959,6 +1092,27 @@ namespace Ring.Flow
                     });
                     if (clockmaker.PlaySuperego(fieldResolve)) return;
                 }
+            }
+
+            if (definition.Persona == PersonaId.Swordsman && slot == AbilitySlot.Superego
+                && definition.Shape == AbilityShape.Circle)
+            {
+                // 先展开领域，再让剑士出手：领域是技能本体，挥砍只是随后的一刀。
+                SpawnSwordDomain(definition);
+                System.Action fieldResolve = GuardEffect(serial, () =>
+                {
+                    ResolveShape(definition, aimedDirection, definition.Damage, DamageTags.Skill,
+                        definition.KnockbackCells, definition.SlowPercent, definition.SlowSeconds,
+                        definition.StunSeconds, definition.RootSeconds, definition.DamageTakenBonusPercent,
+                        EffectDuration(definition));
+                });
+                if (TryPlayCasterAction(fieldResolve))
+                {
+                    return;
+                }
+
+                ScheduleTimedResolve(serial, activation.WindupSeconds, fieldResolve);
+                return;
             }
 
             // 与平A一致：非位移、非弹道的技能也要有挥砍/出拳表现，
@@ -1245,6 +1399,7 @@ namespace Ring.Flow
 
             BuildTargetInfos();
             hitBuffer.Clear();
+            resolvedTargets.Clear();
             shape.Query(ToVec2(transform.position), direction, targetBuffer, hitBuffer, instance.Id);
 
             for (int i = 0; i < hitBuffer.Count; i++)
@@ -1299,7 +1454,15 @@ namespace Ring.Flow
                     {
                         instance.NotifyDamageDealt();
                     }
+
+                    resolvedTargets.Add(victim.Id);
                 }
+            }
+
+            // 剑域描述是「其攻击转化为全领域剑气」，不限于剑士自己的技能。
+            if (damage > 0f)
+            {
+                TrySwordDomainAura(damage, tags, definition.AbilityName);
             }
         }
 
@@ -1477,6 +1640,9 @@ namespace Ring.Flow
 
             float elapsed = 0f;
             Vec2 position = start;
+            // 绝对上限：不管撞上什么异常（暂停没恢复、位移算不出、回合一结束），
+            // 冲刺协程都必须收尾并走结算，否则 castPhase 会永远停在 Windup。
+            float guard = duration + 2f;
             while (elapsed < duration && travelled < maxWorld - 0.0001f)
             {
                 if (instance == null || instance.IsDead)
@@ -1484,14 +1650,41 @@ namespace Ring.Flow
                     yield break;
                 }
 
-                float dt = Mathf.Min(Time.deltaTime, Mathf.Max(0f, duration - elapsed));
-                if (dt <= 0.0001f)
+                // 被死亡 / 看门狗 / 其他路径取消后立刻收手，别在后台空转。
+                if (serial != castSerial || castPhase != CastPhase.Windup)
                 {
-                    // 暂停（timeScale=0）时 Time.deltaTime 为 0：等一帧，不能 0 位移直接结算。
+                    yield break;
+                }
+
+                // 暂停（时停奖励面板 / 设置）不算超时，恢复后继续跑完这一段。
+                if (Time.timeScale > 0f)
+                {
+                    guard -= Time.unscaledDeltaTime;
+                    if (guard <= 0f)
+                    {
+                        Debug.LogWarning("[技能] 冲刺位移超时，强制结算：" + definition.AbilityName, this);
+                        break;
+                    }
+                }
+
+                // 只有真的暂停（timeScale=0，Time.deltaTime 为 0）才等一帧：
+                // 此时既不能推进位移，也不能立刻结算。
+                if (Time.deltaTime <= MinDashStepSeconds)
+                {
                     yield return null;
                     continue;
                 }
 
+                // 剩余时间可能只剩 0.1ms 级的浮点残差：直接收尾。
+                // 这里若让 dt 退化成 0 再 continue，elapsed 永不增长 —— 协程会永久空转、
+                // moveDone 永远为 false、FinishCastSession 永不执行，玩家被移动锁钉死。
+                float remaining = duration - elapsed;
+                if (remaining <= MinDashStepSeconds)
+                {
+                    break;
+                }
+
+                float dt = Mathf.Min(Time.deltaTime, remaining);
                 float stepCells = Mathf.Min(speedCells * dt, distanceCells);
                 Vec2 next = body != null
                     ? body.MoveInstant(direction, stepCells)
@@ -1541,6 +1734,7 @@ namespace Ring.Flow
             Vec2 center = start + direction * (travelled * 0.5f);
             shape.Query(center, direction, targetBuffer, hitBuffer, instance.Id);
             bool anyHit = false;
+            resolvedTargets.Clear();
 
             for (int i = 0; i < hitBuffer.Count; i++)
             {
@@ -1551,6 +1745,7 @@ namespace Ring.Flow
                 }
 
                 anyHit = true;
+                resolvedTargets.Add(victim.Id);
                 Vec2 victimPosition = ToVec2(victim.transform.position);
                 float damage = definition.Damage;
                 float knockback = definition.KnockbackCells;
@@ -1578,6 +1773,11 @@ namespace Ring.Flow
                 {
                     victim.ApplyStun(stun, definition.StunResistanceSeconds);
                 }
+            }
+
+            if (definition.Damage > 0f)
+            {
+                TrySwordDomainAura(definition.Damage, DamageTags.Skill, definition.AbilityName);
             }
 
             if (!anyHit && logCasts)
@@ -1634,6 +1834,10 @@ namespace Ring.Flow
             // 未集齐完整人设时：平A 也临时切到攻击卡所属人设的形象。
             // 默认形象只有待机/移动/跳跃/闪避，剑士平A 也要切成剑客才能挥砍。
             instance.BeginSkillVisual(definition.Persona);
+
+            // 平A 起手即发音：按攻击卡所属人设选（剑挥 / 蒸汽铳 / 长矛 / 短弓 / 飞刃）。
+            // 声音跟着「起手」而不是命中判定，挥空也要有风声。
+            SfxPlayer.Play(AbilitySfxMap.ForBasicAttack(definition.Persona), instance.IsPlayer ? 0.9f : 0.6f);
 
             // 点击只负责「通知释放攻击」：挥砍方向沿用角色当前朝向（A/D 决定的左右），
             // 鼠标在另一侧也不转身。结算要等动画命中帧，这里把方向锁在按下瞬间。
@@ -1793,6 +1997,14 @@ namespace Ring.Flow
                 {
                     target.ApplyStun(hit.StunSeconds, hit.StunResistanceSeconds);
                 }
+
+                resolvedTargets.Clear();
+                resolvedTargets.Add(target.Id);
+            }
+
+            if (definition.Persona == PersonaId.Swordsman)
+            {
+                TrySwordDomainAura(damage, DamageTags.BasicAttack, definition.AbilityName);
             }
 
             if (logCasts)
@@ -2216,6 +2428,34 @@ namespace Ring.Flow
             picked.Sort((a, b) => string.CompareOrdinal(a.name, b.name));
             arrowFrames = picked.ToArray();
             return arrowFrames;
+        }
+
+        private void SpawnSwordDomain(AbilityDefinition definition)
+        {
+            if (swordDomain != null)
+            {
+                Destroy(swordDomain.gameObject);
+            }
+
+            float radius = Mathf.Max(0.5f, definition.RadiusCells * Mathf.Max(0.01f, unitsPerCell));
+            float life = Mathf.Max(0.5f, definition.DurationSeconds);
+            swordDomain = SwordsmanSwordDomain.Spawn(transform.position, instance, radius, life,
+                definition.SlowPercent, definition.SlowSeconds,
+                definition.DamageTakenBonusPercent, EffectDuration(definition), PairedOpponentId());
+            if (logCasts)
+            {
+                Debug.Log("[剑域] 剑气领域展开 " + AbilityMath.Number(radius) + " 格，持续 "
+                    + AbilityMath.Number(life) + " 秒", this);
+            }
+        }
+
+        /// <summary>剑士在领域内出手时，把这一击的伤害向域内其他对手再扫一遍。</summary>
+        private void TrySwordDomainAura(float damage, int tags, string sourceName)
+        {
+            if (swordDomain != null)
+            {
+                swordDomain.ApplySwordAura(instance, damage, tags, resolvedTargets, sourceName);
+            }
         }
 
         // ---------------- 动作表现（与判定对齐） ----------------

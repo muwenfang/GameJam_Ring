@@ -15,6 +15,7 @@
 // 引入 System 会让 Random 变成二义性引用（CS0104）。需要 Array.Sort 时用全限定名。
 using System.Collections;
 using System.Collections.Generic;
+using Ring.Audio;
 using UnityEngine;
 
 namespace MapKitTest
@@ -231,9 +232,12 @@ namespace MapKitTest
                 }
                 lastEvent = "预警" + vents.Count + "口";
                 Debug.Log("[机制验证] 蒸汽批次#" + (++batchCount) + " 预警井口=" + string.Join(",", vents));
+                // 阶段1：小声微泄预警 —— 留 1 秒给玩家让位，声音和井盖变 warn 图同帧起。
+                SfxPlayer.Play(SfxCue.SteamWarn);
                 yield return new WaitForSeconds(cfg.steam.warningSeconds);
 
                 // 喷发：大量 puff 粒子，井盖还原成正常图
+                SfxPlayer.Play(SfxCue.SteamVent);
                 foreach (int c in vents)
                 {
                     StartCoroutine(Puff(c));

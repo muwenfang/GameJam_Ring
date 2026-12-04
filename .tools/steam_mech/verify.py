@@ -25,7 +25,7 @@ EXPECT = {
     "SteamMechanic_Jump": ["SteamMechanic_Jump_%02d" % i for i in range(4)],
     "SteamMechanic_Dodge": ["SteamMechanic_Dodge_%02d" % i for i in range(4)],
     "DefaultCharacter_Idle": ["Default_Idle_00"],
-    "DefaultCharacter_Run": ["Default_Run_%02d" % i for i in range(6)],
+    "DefaultCharacter_Run": ["Default_Run_%02d" % i for i in range(9)],
     "DefaultCharacter_Attack": ["Default_Dodge_%02d" % i for i in range(7)],
     "DefaultCharacter_Jump": ["Default_Jump_%02d" % i for i in range(7)],
     "DefaultCharacter_Dodge": ["Default_Dodge_%02d" % i for i in range(7)],

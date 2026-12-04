@@ -29,11 +29,20 @@ namespace Ring.Characters
         private const string ResourceFolder = "DefaultCharacter";
         private const float PixelsPerUnit = 320f;
 
+        /// <summary>
+        /// 跑动帧数。12-04 换素材后为 9 帧（12fps → 0.75s 一圈），
+        /// 必须与 DefaultCharacter_Run.anim 的 PPtr 曲线条数一致，否则 CheckClip 会报警。
+        /// </summary>
+        private const int RunFrameCount = 9;
+
         [Header("渲染目标")]
         [Tooltip("留空时自动取本物体（或子物体）上的 SpriteRenderer。")]
         [SerializeField] private SpriteRenderer targetRenderer;
 
         [Header("帧率（与 .anim 剪辑一致）")]
+        [Tooltip("基础帧率，需与 DefaultCharacter_Run.anim 的 m_SampleRate 相同（12）。"
+                 + "实际速度 = 本值 × CombatTuning.RunAnimationScale × 玩家专属 PlayerDefaultRunAnimationTrim，"
+                 + "调快慢请改 CombatTuning 里的系数，别只改这里。")]
         [SerializeField, Min(1f)] private float runFps = 12f;
         [Tooltip("匕首突刺借 Dodge 分镜：7 帧 18fps = 0.389s；命中帧 3 = 0.167s。")]
         [SerializeField, Min(1f)] private float attackFps = 18f;
@@ -146,7 +155,15 @@ namespace Ring.Characters
             }
 
             runTimer += Time.deltaTime;
-            float frameTime = 1f / Mathf.Max(1f, runFps * CombatTuning.RunAnimationScale(owner));
+            // 玩家跑得更快时，脚步循环跟着加快（CombatTuning.RunAnimationScale），
+            // 但 9 帧素材步幅大，2.2 倍速下会过密，故玩家再乘一次本形象专属的节拍系数。
+            float animationScale = CombatTuning.RunAnimationScale(owner);
+            if (owner != null && owner.IsPlayer)
+            {
+                animationScale *= CombatTuning.PlayerDefaultRunAnimationTrim;
+            }
+
+            float frameTime = 1f / Mathf.Max(1f, runFps * animationScale);
             while (runTimer >= frameTime)
             {
                 runTimer -= frameTime;
@@ -434,7 +451,7 @@ namespace Ring.Characters
         private void LoadFrames()
         {
             idle = Load("Idle", 1);
-            run = Load("Run", 6);
+            run = Load("Run", RunFrameCount);
             jump = Load("Jump", 7);
             dodge = Load("Dodge", 7);
 

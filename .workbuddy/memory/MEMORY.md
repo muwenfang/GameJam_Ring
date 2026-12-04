@@ -23,14 +23,14 @@
 
 ## 钟声 / 淘汰（`Docs/24`）
 - 奖励二选一唯一入口 `KillRewardGate` → `GameFlow.HandleRewardResolved`。
-- 收集期 B6（夺 1 张/追踪）；淘汰制 B11（池取 1 张/放弃回血 20%）。
+- 收集期 B6（夺 1 张/追踪）；淘汰制 B11（池取 1 张/放弃回血：玩家 20%、人机 5%，`EliminationAiHealPercent`）。
 - 复制体 id = `BellClone.IdOf` = 1000+本体，不注册进 `BellParticipantRegistry`；`ArenaPlanGenerator.Create` 必须传它；`FindById`/`ApplyCellScale`/`RefreshLoadouts` 都要覆盖。
 - 交换源：击杀或 30s 归零，两边都计时；名册 <2 人 `TimerRunning=false`。
 - 一次死亡连响两声 = 死亡+追踪，按 `BellResult.Trigger` 区分，非 bug。
 
 ## 人设 / 人数 / 数值（`Docs/24`/`25`）
 - 5 人设 0..4（剑客/蒸汽/斯巴达/精灵/钟表），**力士已移除**，`AbilityCatalog.TotalCount=25`；5 人 = 2 场 1v1 + 1 轮空（`SecondId=-1`）。
-- 斯巴达韧性 = 防御+8 + 每秒 3% 生命上限；绝对防御 CD 3s；狂战 CD 6s、移速 ×1.5、结束硬直 1.5s。
+- 斯巴达韧性 = 防御+8 + 每秒回血（集齐整套 3% / 未集齐 2%，`HealPercentPerSecondIncomplete`，集齐口径=特质+3 技能）；绝对防御 CD 3s；狂战 CD 6s、移速 ×1.5、结束硬直 1.5s。
 - **姿态加成只乘一处**：狂战写定义 `MoveSpeedMultiplier`、`BerserkSpec` 填 ×1；举盾相反。
 - `BasicAttackDamageOverride` 需对应 `ModifierKind` 才生效。
 - 折返弹要真实弹道；「未回归不能二次攻击」三处同口径（`LockSlot`/`HasReturningBasicAttackInFlight`/`FollowOwnerForReturningProjectiles`）。
@@ -41,6 +41,7 @@
 - 序列帧缩放**组内固定比例**（帧 00 站姿定），放大 ≥2 倍预乘 alpha 双线性，锚点脚底质心。
 - **身高统一 1.3781**（基准 441px/PPU320），`CharacterVisualFit.ScaleFor` 反算 `visualScale`；取待机首帧不取最高帧；校验 `.tools/verify_uniform_size.py`。
 - 蒸汽 Run 6 帧（12-03）：460×512/PPU310/脚底 499，**整组统一平移**不逐帧对齐；工具 `.tools/steam_mech/`。
+- 默认形象 Run **9 帧**（12-04 重制，12fps → 0.75s/圈）：512×512/PPU320/脚底 490/头球 r≈46.4，源图 9 姿态按序 0..8 全用、**头球圆心做水平锚点**（不取包围盒中心）、白底反解去亮边；`RunFrameCount=9` + `.anim` 9 条 PPtr/`m_StopTime 0.75`；工具 `.tools/default_run/build_run.py`，旧图备份同目录 `backup_old_run/`。
 - **`Resources.LoadAll` 会递归** → 新组件用显式 `Resources.Load<Sprite>` 路径。
 - 分镜驱动点走 `CombatBody.SetMoveInput`/`RequestJump` → `NotifyVisual*`；跳跃 0.45s 同源；地面特效 order < AI(5)。
 - 头顶标记 `PlayerMarker`(20)/`EnemyMarker`(30)，挂在 `BuildVisual()` 末尾 `RefreshMarker()`，高度 `DefaultHeadHeight=1.62` **不读包围盒**；敌人编号由 `MatchSpawner` 统一分配。
@@ -51,12 +52,19 @@
 - `UI/KillRewardPanel.cs` 挂 TopCanvas，五槽全可选；**五槽快照必须在 `BellRuntime.NotifyDeath` 之前抓**。
 - 被夺方立刻从总池补同槽位异人设牌（`GiveVictimRandomTrait/Skill`），夺取不再越打越空。
 - 锁定策略最终态：**面板不灰显、不锁**；普攻分支提前到 participant 守卫之前；淘汰制允许 victim 名册缺失（死亡钟声已 Despawn 注销），特质/技能从组件池取。
-- 淘汰制也弹面板（回血 20%；收集期玩家 100%/人机 10%）；玩家攻击 +10% 仅玩家（`BaseDamageDealtMultiplier`）。
+- 淘汰制也弹面板（回血玩家 20%/人机 5%；收集期玩家 100%/人机 10%，统一走 `GameFlow.EliminationHealRatio`）；玩家攻击 **+20%** 仅玩家（`BaseDamageDealtMultiplier`）。
 - 属性混合：未集齐按特质张数加权 `CharacterStatBlock.Blend`，写进 `CreateRuntimeCopy()`，不改资产。
 
 ## 展示场景（`Docs/27`）
 - `CharacterStage.unity` 不在 Build Settings，纯演示，不引用 `Ring.Flow`。
 - 游戏内 = 代码切帧，展示 = Animator + `StageUnified`；**同一角色不能混用两套素材**。
+
+## 音效（`Docs/33`）
+- 唯一出口 `Ring.Audio.SfxPlayer.Play(cue, volumeScale, pitchScale)` / `PlayLoop`+`StopLoop`（环境音）；素材留 `Assets/Sound/音效`，由 `Assets/Resources/Audio/SfxLibrary.asset` 引用，**不要按文件名 `Resources.Load`**。
+- 23 槽：平A×5、技能×10、破风/钟声/点击、环境×4；技能 → 槽位由 `AbilitySfxMap` 按 **(技能所属人设, 槽位)** 决定，没配的 7 条保持静音。
+- 音效跟**起手**不跟命中帧（例外：催龄命中帧补 13b）；人机倍率 0.35~0.6；钟声只 `Executed` 才响；逆时走 `AbilityRuntime.Rewound` 事件（特质不走 `Cast()`）。
+- 界面点击 `UiClickSfx.InstallAll` 扫全部 Canvas，跳过 `HudCanvas`；地图环境挂在机制脚本里（Bamboo `OnEnable/OnDisable`、Steam 预警/喷发、Forest 每批一声）。
+- 加槽位：枚举末尾追加 → `SfxCues.Count/Names/FileHints` → `SfxLibrary.CreateEntry` → `AbilitySfxMap`；再跑菜单「钟声/音效/从素材生成音效库」补数组。
 
 ## 工具链
 - 校验：`dotnet build .check/check.csproj --no-restore -v q --nologo`；编辑器工具另加 `/p:DefineConstants=UNITY_EDITOR`。

@@ -3,6 +3,7 @@
 // 伤害雷(#B0127A, 2%)劈到某一格地面并在落点加光斑。
 // 雨丝/溅落用粒子系统，透明度随闪电变化（平时3%、打雷时50%）。
 using System.Collections;
+using Ring.Audio;
 using UnityEngine;
 
 namespace MapKitTest
@@ -19,6 +20,21 @@ namespace MapKitTest
         float coverAlpha = 0.99f;
         int strikeCount, damageCount;
         string lastEvent = "-";
+
+        /// <summary>雨声循环句柄；本图 Enter/Exit 由 SetActive 驱动，跟着 OnEnable/OnDisable 起停。</summary>
+        SfxHandle rainLoop;
+
+        void OnEnable()
+        {
+            // 先起环境音再建 FX：雨声与画面无关，缺 cfg 时也应该是「听得见雨、看不见闪电」而不是整图安静。
+            rainLoop = SfxPlayer.PlayLoop(SfxCue.AmbienceBambooRain, 0.9f, 1.2f);
+        }
+
+        void OnDisable()
+        {
+            SfxPlayer.StopLoop(rainLoop, 0.8f);
+            rainLoop = null;
+        }
 
         void Start()
         {

@@ -43,9 +43,13 @@ namespace Ring.Bells
         public float cloneDefenseMultiplier = BellRules.DefaultCloneMultiplier;
 
         [Header("B11 淘汰结算")]
-        [Tooltip("淘汰时放弃夺取组件池中的卡牌，可恢复的生命比例（满血为 1）。文档为 20%。")]
+        [Tooltip("淘汰时放弃夺取组件池中的卡牌，玩家可恢复的生命比例（满血为 1）。文档为 20%。")]
         [Range(0f, 1f)]
         public float eliminationHealPercent = BellRules.DefaultEliminationHealPercent;
+
+        [Tooltip("淘汰时放弃夺取组件池中的卡牌，人机可恢复的生命比例。12-04 修订为 5%（原与玩家同为 20%）。")]
+        [Range(0f, 1f)]
+        public float eliminationAiHealPercent = BellRules.DefaultEliminationAiHealPercent;
 
         [Header("分配策略")]
         [Tooltip("各人持有数量不等时（B6 夺取之后），是否按原持有量守恒分配。关闭则把牌集中到一个人身上。")]
@@ -54,7 +58,7 @@ namespace Ring.Bells
         [TextArea(3, 8)]
         [Tooltip("设计备注：改动原因、平衡性记录等。")]
         public string designNotes =
-            "数值全部来自文档：30 秒定时、6 区域、追踪两次、复制体低 20%、放弃夺取回血 20%。"
+            "数值全部来自文档：30 秒定时、6 区域、追踪两次、复制体低 20%、放弃夺取回血 20%（玩家）/ 5%（人机，12-04 修订）。"
             + "若后续需要「钟声种类权重」或「特殊钟声」，在这里加字段并在 BellRuntime.RingRandomKind 里消费。";
 
         /// <summary>转成纯逻辑层的规则对象（每次调用产生副本，避免运行时改到资产）。</summary>
@@ -91,6 +95,7 @@ namespace Ring.Bells
             cloneHealthMultiplier = rules.CloneHealthMultiplier;
             cloneDefenseMultiplier = rules.CloneDefenseMultiplier;
             eliminationHealPercent = rules.EliminationHealPercent;
+            eliminationAiHealPercent = rules.EliminationAiHealPercent;
             preserveCardCounts = rules.PreserveCardCounts;
         }
 
@@ -114,7 +119,8 @@ namespace Ring.Bells
         {
             return "钟声规则：间隔 " + intervalSeconds + "s / 区域 " + regionCount
                 + " / 普通阶段 " + matchCount + " 场 1v1 / 追踪 " + trackingDurationBells + " 次钟声"
-                + " / 复制体 ×" + cloneHealthMultiplier + " / 放弃夺取回血 " + (eliminationHealPercent * 100f) + "%";
+                + " / 复制体 ×" + cloneHealthMultiplier + " / 放弃夺取回血 玩家 " + (eliminationHealPercent * 100f)
+                + "% · 人机 " + (eliminationAiHealPercent * 100f) + "%";
         }
     }
 }

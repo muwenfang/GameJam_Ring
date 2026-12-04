@@ -1,5 +1,6 @@
 using System.Collections.Generic;
 using Ring.Abilities;
+using Ring.Audio;
 using Ring.Characters;
 using Ring.Flow;
 using Ring.Inputs;
@@ -228,6 +229,9 @@ namespace Ring.UI
                     : offer.HealHint,
                 22, new Color(0.65f, 0.67f, 0.7f, 1f), TextAnchor.MiddleCenter,
                 new Vector2(0.5f, 0.5f), new Vector2(0f, -400f), new Vector2(1400f, 50f));
+
+            // 本面板是运行时搭的，GameUiController 开局那次扫描扫不到，这里补挂点击音。
+            UiClickSfx.InstallAll(root);
         }
 
         private void OnRowClicked(int index)

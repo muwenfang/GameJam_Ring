@@ -20,5 +20,6 @@ MonoBehaviour:
   cloneHealthMultiplier: 0.8
   cloneDefenseMultiplier: 0.8
   eliminationHealPercent: 0.2
+  eliminationAiHealPercent: 0.05
   preserveCardCounts: 1
-  designNotes: "数值全部来自文档：30 秒定时、6 区域、追踪两次、复制体低 20%、放弃夺取回血 20%。若后续需要「钟声种类权重」或「特殊钟声」，在这里加字段并在 BellRuntime.RingRandomKind 里消费。"
+  designNotes: "数值全部来自文档：30 秒定时、6 区域、追踪两次、复制体低 20%、放弃夺取回血 20%（玩家）/ 5%（人机，12-04 修订）。若后续需要「钟声种类权重」或「特殊钟声」，在这里加字段并在 BellRuntime.RingRandomKind 里消费。"

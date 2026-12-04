@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using Ring.Abilities;
+using Ring.Audio;
 using Ring.Bells;
 using Ring.Characters;
 using Ring.Combat;
@@ -1124,7 +1125,8 @@ namespace Ring.Flow
         }
 
         /// <summary>
-        /// 修订规则的回血分支：收集阶段玩家回满、人机回 10%；淘汰赛维持 B11 的 20% 不变（12-03 修订）。
+        /// 修订规则的回血分支：收集阶段玩家回满、人机回 10%；
+        /// 淘汰赛玩家按 B11 的 20%、人机按 5%（12-04 修订）。
         /// </summary>
         private void HealKillerReward(int killerId)
         {
@@ -1142,18 +1144,20 @@ namespace Ring.Flow
             bool isPlayer = killerId == PlayerId;
             bool elimination = Flow.State == MatchState.Elimination;
             float ratio = elimination
-                ? (bellSystem != null ? bellSystem.EliminationHealPercent : 0.20f)
+                ? EliminationHealRatio(killerId)
                 : (isPlayer ? 1f : 0.10f);
             float amount = killer.MaxHealth * Mathf.Clamp01(ratio);
             killer.Heal(amount);
             if (logFlow)
             {
                 Debug.Log("[流程] " + killer.DisplayName + " 放弃替换，恢复 "
-                    + Mathf.RoundToInt(amount) + " 生命（" + (elimination ? "淘汰赛：20%" : isPlayer ? "玩家：满生命" : "人机：10%") + "）。", this);
+                    + Mathf.RoundToInt(amount) + " 生命（"
+                    + (elimination ? "淘汰赛：" + Mathf.RoundToInt(ratio * 100f) + "%" : isPlayer ? "玩家：满生命" : "人机：10%")
+                    + "）。", this);
             }
         }
 
-        /// <summary>B11 的回血分支：按 BellRules.EliminationHealPercent（默认 20%）恢复生命。</summary>
+        /// <summary>B11 的回血分支：玩家按 EliminationHealPercent（默认 20%）、人机按 EliminationAiHealPercent（默认 5%）恢复生命。</summary>
         private void HealKiller(int killerId)
         {
             if (bellSystem == null || spawner == null)
@@ -1177,8 +1181,23 @@ namespace Ring.Flow
             if (logFlow)
             {
                 Debug.Log("[流程] B11 " + killer.DisplayName + " 放弃取牌，恢复 "
-                    + Mathf.RoundToInt(amount) + " 生命（" + Mathf.RoundToInt(bellSystem.EliminationHealPercent * 100f) + "%）。", this);
+                    + Mathf.RoundToInt(amount) + " 生命（" + Mathf.RoundToInt(EliminationHealRatio(killerId) * 100f) + "%）。", this);
             }
+        }
+
+        /// <summary>
+        /// B11 淘汰制的回血比例：玩家取 <see cref="BellSystem.EliminationHealPercent"/>（20%），
+        /// 人机取 <see cref="BellSystem.EliminationAiHealPercent"/>（12-04 修订为 5%）。
+        /// </summary>
+        private float EliminationHealRatio(int killerId)
+        {
+            bool isPlayer = killerId == PlayerId;
+            if (bellSystem == null)
+            {
+                return isPlayer ? BellRules.DefaultEliminationHealPercent : BellRules.DefaultEliminationAiHealPercent;
+            }
+
+            return isPlayer ? bellSystem.EliminationHealPercent : bellSystem.EliminationAiHealPercent;
         }
 
         private float HealAmountFor(int killerId)
@@ -1194,7 +1213,7 @@ namespace Ring.Flow
                 return 0f;
             }
 
-            return killer.MaxHealth * Mathf.Clamp01(bellSystem.EliminationHealPercent);
+            return killer.MaxHealth * Mathf.Clamp01(EliminationHealRatio(killerId));
         }
 
         /// <summary>B6 面板上的「夺取：」要显示具体哪张牌——按 BellRuntime 的实际顺序预览（特质优先）。</summary>
@@ -1352,6 +1371,13 @@ namespace Ring.Flow
             if (result == null)
             {
                 return;
+            }
+
+            // 钟声本体：只有真正执行的结果才响。「条件不满足未执行」不该有钟声，
+            // 否则玩家会听到声音却什么也没发生（尤其是位置钟声人数不足时）。
+            if (result.Executed)
+            {
+                SfxPlayer.Play(SfxCue.Bell, 0.9f);
             }
 
             int relocateId = pendingDeathVictim != null ? pendingDeathVictim.Id : -1;

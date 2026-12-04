@@ -206,10 +206,16 @@ namespace Ring.Bells
             return Runtime.Pool.TryGrantOneTo(winner, preferTraitFirst);
         }
 
-        /// <summary>B11 的回血比例，供角色层结算。</summary>
+        /// <summary>B11 的回血比例（玩家），供角色层结算。</summary>
         public float EliminationHealPercent
         {
             get { return Runtime != null ? Runtime.Rules.EliminationHealPercent : 0f; }
+        }
+
+        /// <summary>B11 的回血比例（人机，12-04 修订默认 5%），供角色层结算。</summary>
+        public float EliminationAiHealPercent
+        {
+            get { return Runtime != null ? Runtime.Rules.EliminationAiHealPercent : 0f; }
         }
 
         public IBellParticipant CheckVictory()

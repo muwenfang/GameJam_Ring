@@ -180,7 +180,7 @@ BUNDLES = [
         "DefaultCharacter", True, "Default_", 320, "defaultchar-2026-12-02",
         [
             ("DefaultCharacter_Idle", ["Default_Idle_00"], 2, True),
-            ("DefaultCharacter_Run", frames("Default_", "Run", 6), 12, True),
+            ("DefaultCharacter_Run", frames("Default_", "Run", 9), 12, True),
             # 没有专用攻击帧：与组件一致，借 Dodge 的突进分镜当匕首突刺
             ("DefaultCharacter_Attack", frames("Default_", "Dodge", 7), 18, False),
             ("DefaultCharacter_Jump", frames("Default_", "Jump", 7), 12, False),

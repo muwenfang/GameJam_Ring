@@ -378,12 +378,14 @@ namespace Ring.Abilities
         {
             {
                 AbilityDefinition d = Define(PersonaId.Spartan, AbilitySlot.Trait, "斯巴达的韧性",
-                    "「半举盾」姿态：基础防御 +8；每秒恢复 3% 生命上限（生命 116 时为 3.48/s，随生命上限缩放）。",
+                    "「半举盾」姿态：基础防御 +8；每秒恢复 3% 生命上限（集齐斯巴达整套时；**未集齐 2%**，生命 116 时分别为 3.48/s 与 2.32/s）。",
                     AbilityShape.None);
                 d.DefenseFlatBonus = 8f;
                 d.HealPercentPerSecond = 0.03f;
+                d.HealPercentPerSecondIncomplete = 0.02f;
                 d.Notes = "3% 按生命上限结算而不是固定值：复制体生命 −20% 时回复量同步缩水，"
-                    + "避免固定回血在低血量单位上「相对变强」。";
+                    + "避免固定回血在低血量单位上「相对变强」。12-04 修订：未集齐斯巴达整套（特质 + 本我/自我/超我，"
+                    + "与 B13/B14 同口径）时只回 2%，集齐才回 3%。";
                 list.Add(d);
             }
 

@@ -1,4 +1,5 @@
 ﻿using System.Collections.Generic;
+using Ring.Audio;
 using Ring.Characters;
 using Ring.Flow;
 using Ring.Inputs;
@@ -256,6 +257,10 @@ namespace Ring.UI
             {
                 BuildGameplayUi();
             }
+
+            // 界面点击音：给所有 Canvas 下的按钮挂一次（HUD 的战斗按钮跳过，它们有自己的动作音）。
+            // 幂等：已挂过的按钮不会重复添加，重开局再扫一遍也没问题。
+            InstallClickSounds();
 
             if (gameFlow != null)
             {
@@ -1181,6 +1186,23 @@ namespace Ring.UI
         }
 
         // ---------- 搭界面（HUD / 结算） ----------
+
+        /// <summary>
+        /// 扫描场景里所有 Canvas，给按钮补「界面点击音」。
+        /// 手搭界面时也可以直接把 <see cref="UiClickSfx"/> 拖到按钮上，两条路都支持；
+        /// HUD（HudCanvas）里的操作按钮会被跳过，避免和技能/攻击音效叠在一起。
+        /// </summary>
+        private void InstallClickSounds()
+        {
+            Canvas[] canvases = FindObjectsOfType<Canvas>(true);
+            for (int i = 0; i < canvases.Length; i++)
+            {
+                if (canvases[i] != null)
+                {
+                    UiClickSfx.InstallAll(canvases[i].transform);
+                }
+            }
+        }
 
         private void BuildGameplayUi()
         {
