@@ -6,7 +6,12 @@
 - **UI 手搭优先**：用户搭好拖 Inspector，代码只兜底补建并留开关（用户要求「UI 自己生成」时例外）。
 - 层级：`battleCanvas`/`MainMenu` 0、`HudCanvas` 90、`RingCanvas` 100、`TopCanvas` **1000 常驻置顶**。
 - 界面切换 = 单场景 + 整块 Canvas 显隐；`HideMenu()` 必须关整个主菜单 Canvas。
-- **HUD 血条下固定 5 槽**（特质→普攻→本我→自我→超我），源 `Loadout`，槽宽 **148**；冷却 `CooldownMask`+`Cooldown`，**认槽位要排除 `Cooldown`**。
+- **HUD 血条下固定 5 槽**（特质→普攻→本我→自我→超我），源 `Loadout`，槽宽 **148**；冷却 `CooldownMask`+`Cooldown`，**认槽位要排除 `Cooldown` 与 `KeyHint`**。
+  槽格三行：13 槽位名 / 20 人设名 / **16** 按键提示（高 68，三行——`BattleHud.KeyHintFor` 读 `GameInput.Bindings`）。
+  **但手搭的 `Trait_N` 实测只有 148×32** → 键位实际做成**贴右下角的白底黑字长方形角标**（高 18、宽按文案 20~52，字号 13），人设名改 **MiddleLeft** 让位。
+  角标尺寸全部由槽格真实高度推导；`slotKeyFontSize` 已废弃不参与计算。
+  **布局校准必须每帧幂等重算**，不能挂在「文案签名变化」的早退分支里（首帧 rect 还没算好，错一次就永久错）。
+  **UI 字号红线**：HUD 按 1920×1080 缩放到实际屏幕，11 号字实际只有 3~5 px，最小 13~14；按键提示 16 且不带深色 Outline。
 - `MapInfo` =「地图 · 机制」（≤24 字），宽 230 折两行。
 - 角色面板 `UI/CharacterSheetPanel.cs`（`Docs/31`）：TopCanvas 下，`CharacterSheet` 按钮（仅 Collect/Elimination 显示）+ `Tab`；打开暂停并屏蔽输入；只读 `Player.Derived`/`Loadout`；`Esc` 由 `GameUiController.Update` 先调 `TickInput()` 吃掉，防同帧弹设置。按钮可由用户手搭（命名 `CharacterSheet` 自动认，或拖「Open Button」），**别同时留持久 OnClick**（有持久回调时代码不自动绑）。
 - 主菜单扁平纯色（`Editor/MainMenuThemeTools.cs`）：零渐变、1920×1080 Match 0.5。
@@ -26,7 +31,7 @@
 - 收集期 B6（夺 1 张/追踪）；淘汰制 B11（池取 1 张/放弃回血：玩家 20%、人机 5%，`EliminationAiHealPercent`）。
 - 复制体 id = `BellClone.IdOf` = 1000+本体，不注册进 `BellParticipantRegistry`；`ArenaPlanGenerator.Create` 必须传它；`FindById`/`ApplyCellScale`/`RefreshLoadouts` 都要覆盖。
 - 交换源：击杀或 30s 归零，两边都计时；名册 <2 人 `TimerRunning=false`。
-- 一次死亡连响两声 = 死亡+追踪，按 `BellResult.Trigger` 区分，非 bug。
+- 一次击杀只响一次钟（12-05 起）：追踪并入死亡钟 `NotifyDeath(dead, tracker, tracked)`，先选奖励再敲钟换场；`PositionBellEffect` 保证追踪双方同场，`BellResult.Trigger` 仍是 `Death`。旧「死亡+追踪两声」已废弃。
 
 ## 人设 / 人数 / 数值（`Docs/24`/`25`）
 - 5 人设 0..4（剑客/蒸汽/斯巴达/精灵/钟表），**力士已移除**，`AbilityCatalog.TotalCount=25`；5 人 = 2 场 1v1 + 1 轮空（`SecondId=-1`）。
@@ -47,6 +52,9 @@
 - 头顶标记 `PlayerMarker`(20)/`EnemyMarker`(30)，挂在 `BuildVisual()` 末尾 `RefreshMarker()`，高度 `DefaultHeadHeight=1.62` **不读包围盒**；敌人编号由 `MatchSpawner` 统一分配。
 - 阶段标识在倒计时底牌内部（`phaseLabel`），**别挪 RoundValue/MapInfo**；底牌色取 `EliminationActive`。
 - 剑士白边 = 12px alpha 255 柔光带，**只能压暗边缘 RGB**、不能动 alpha；工具 `.tools/swordsman_fix/fix.py`（`Docs/08` 十一）。
+- **荆棘（`ElfRangerBramble*`）方向本来是对的，别翻图**：素材是「地面贴底边」画布 876×292（=3 格×1 格），
+  Grow 逐帧从底部往上长（行域 259→182→109）。`ElfRangerBrambleZone` 里 `scaleX=lengthCells/3`、`scaleY=widthCells/1`，
+  `position.y = groundY + widthCells*0.5` 让画布底边贴地；**缩放绝不能读精灵 bounds**（空帧会被压成 1px → 整片缩成一条线）。
 
 ## 击杀替换（`Docs/24`）
 - `UI/KillRewardPanel.cs` 挂 TopCanvas，五槽全可选；**五槽快照必须在 `BellRuntime.NotifyDeath` 之前抓**。
@@ -54,6 +62,12 @@
 - 锁定策略最终态：**面板不灰显、不锁**；普攻分支提前到 participant 守卫之前；淘汰制允许 victim 名册缺失（死亡钟声已 Despawn 注销），特质/技能从组件池取。
 - 淘汰制也弹面板（回血玩家 20%/人机 5%；收集期玩家 100%/人机 10%，统一走 `GameFlow.EliminationHealRatio`）；玩家攻击 **+20%** 仅玩家（`BaseDamageDealtMultiplier`）。
 - 属性混合：未集齐按特质张数加权 `CharacterStatBlock.Blend`，写进 `CreateRuntimeCopy()`，不改资产。
+
+## 特效生命周期（`Docs/36`）
+- **铁律：`new GameObject` 的特效必须挂到角色节点下，或在 `OnDestroy` 里显式回收**。角色被 `Destroy` 会中断协程，协程末尾的 `Destroy` 永不执行 → 特效孤儿跨局残留。
+- 已修：钟表师慢摆领域/回溯表盘（`activeFx` + `OnDestroy`）、全屏剑气（挂领域根下）、剑域（`AbilityCaster.OnDestroy` 销毁）、弹道视图（`ClearProjectileViews` 挂 `OnDisable/OnDestroy`）。
+- 弹道贴图按名加载一律走 **静态缓存 + 缺失兜底**：`ProjectileView.ClockBladeSprite()` → 失败退 `ClockBladeFallback()` 程序化表盘，绝不退回 1×1 白点。
+- `Resources.Load` 失败**不要写进缓存**（`ClockmakerSpriteAnimation.LoadFx` 曾把 null 存进字典，一次失败永久失效）。
 
 ## 展示场景（`Docs/27`）
 - `CharacterStage.unity` 不在 Build Settings，纯演示，不引用 `Ring.Flow`。

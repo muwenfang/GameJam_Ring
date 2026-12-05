@@ -433,32 +433,31 @@ namespace Ring.UI
                 return "能力表是空的。";
             }
 
-            var builder = new StringBuilder(1400);
+            var builder = new StringBuilder(1800);
+
+            // 特质与普攻是同一张牌，合成一节：每条特质下面挂着它绑定的那张普攻。
+            AppendSlotHeading(builder, AbilitySlot.Trait);
+            AppendTraitAndBasicCards(builder, loadout);
+
             for (int i = 0; i < AbilitySlots.Count; i++)
             {
                 AbilitySlot slot = AbilitySlots.All[i];
-                if (i > 0)
+                if (slot == AbilitySlot.Trait || slot == AbilitySlot.BasicAttack)
                 {
-                    builder.Append('\n');
+                    continue;
                 }
 
+                builder.Append('\n');
                 AppendSlotHeading(builder, slot);
 
-                if (slot == AbilitySlot.Trait)
+                AbilityCard card;
+                if (loadout.TryGet(slot, out card))
                 {
-                    AppendTraitCards(builder, loadout);
+                    AppendCard(builder, card);
                 }
                 else
                 {
-                    AbilityCard card;
-                    if (loadout.TryGet(slot, out card))
-                    {
-                        AppendCard(builder, card);
-                    }
-                    else
-                    {
-                        AppendEmpty(builder);
-                    }
+                    AppendEmpty(builder);
                 }
             }
 
@@ -467,27 +466,73 @@ namespace Ring.UI
 
         private static void AppendSlotHeading(StringBuilder builder, AbilitySlot slot)
         {
+            string label = slot == AbilitySlot.Trait ? "特质 · 普攻（同一张牌）" : slot.ToLongName();
             builder.Append("<b><color=#")
                 .Append(ColorUtility.ToHtmlStringRGB(SlotHeadingColor))
                 .Append('>')
-                .Append(slot.ToLongName())
+                .Append(label)
                 .Append("</color></b>\n");
         }
 
-        /// <summary>特质槽可能囤了多张（夺取别人 / 被补牌），逐张列出来。</summary>
-        private static void AppendTraitCards(StringBuilder builder, AbilityLoadout loadout)
+        /// <summary>
+        /// 特质槽可能囤了多张（夺取别人 / 被补牌），逐张列出来，每张紧跟它捆绑的普攻。
+        /// 最新获得的那张是当前生效的（普攻跟它走），标「生效中」。
+        /// </summary>
+        private static void AppendTraitAndBasicCards(StringBuilder builder, AbilityLoadout loadout)
         {
             IReadOnlyList<AbilityCard> traits = loadout.GetTraitCards();
             if (traits.Count == 0)
             {
                 AppendEmpty(builder);
+
+                AbilityCard onlyBasic;
+                if (loadout.TryGet(AbilitySlot.BasicAttack, out onlyBasic))
+                {
+                    AppendBoundBasicAttack(builder, onlyBasic, true);
+                }
+
                 return;
             }
 
+            int activeIndex = traits.Count - 1;
             for (int i = 0; i < traits.Count; i++)
             {
                 AppendCard(builder, traits[i]);
+
+                AbilityCard basic;
+                if (!loadout.TryGet(AbilitySlot.BasicAttack, out basic) || basic.Persona != traits[i].Persona)
+                {
+                    basic = new AbilityCard(traits[i].Persona, AbilitySlot.BasicAttack);
+                }
+
+                AppendBoundBasicAttack(builder, basic, i == activeIndex);
             }
+        }
+
+        private static void AppendBoundBasicAttack(StringBuilder builder, AbilityCard basic, bool active)
+        {
+            AbilityDefinition definition = basic.Definition;
+            string name = definition != null && !string.IsNullOrEmpty(definition.AbilityName)
+                ? definition.AbilityName
+                : basic.ToDisplayName();
+
+            builder.Append("<color=#")
+                .Append(ColorUtility.ToHtmlStringRGB(DimColor))
+                .Append(">　└ 普攻</color><color=#")
+                .Append(ColorUtility.ToHtmlStringRGB(DescColor))
+                .Append("> ")
+                .Append(PersonaIds.ToChineseName(basic.Persona))
+                .Append(" · ")
+                .Append(name);
+
+            if (active)
+            {
+                builder.Append("　<color=#")
+                    .Append(ColorUtility.ToHtmlStringRGB(SlotHeadingColor))
+                    .Append(">生效中</color>");
+            }
+
+            builder.Append("</color>\n");
         }
 
         private static void AppendCard(StringBuilder builder, AbilityCard card)
@@ -711,9 +756,9 @@ namespace Ring.UI
 
             CreateDivider(box, "ColumnDivider", new Vector2(-160f, -30f), new Vector2(2f, 500f));
 
-            CreateColumnHeader(box, AbilitiesHeaderName, "能力（特质 / 普攻 / 三档技能）", RightColumnLeft);
+            CreateColumnHeader(box, AbilitiesHeaderName, "能力（特质＋普攻 / 三档技能）", RightColumnLeft);
 
-            abilityText = CreateColumnText(box, AbilitiesName, RightColumnLeft, 18, 700f);
+            abilityText = CreateAbilityScroller(box, RightColumnLeft, 700f);
 
             RectTransform hint = UiBuilder.CreateRect(box, HintsName);
             hint.anchorMin = new Vector2(0.5f, 0.5f);
@@ -786,6 +831,67 @@ namespace Ring.UI
             text.resizeTextMaxSize = fontSize;
             text.resizeTextMinSize = Mathf.Max(11, fontSize - 5);
 
+            return text;
+        }
+
+        /// <summary>
+        /// 右侧能力栏：内容最多是「5 张特质（每张带捆绑普攻）+ 4 条技能」，远超一屏高度。
+        /// 这里用 ScrollRect 让它滚起来，而不是靠 Truncate 截断（原来内容一多就被吃掉）。
+        /// </summary>
+        private static Text CreateAbilityScroller(RectTransform parent, float left, float width)
+        {
+            RectTransform viewport = UiBuilder.CreateRect(parent, AbilitiesName + "Viewport");
+            viewport.anchorMin = new Vector2(0.5f, 0.5f);
+            viewport.anchorMax = new Vector2(0.5f, 0.5f);
+            viewport.pivot = new Vector2(0f, 1f);
+            viewport.anchoredPosition = new Vector2(left, ColumnTextTop);
+            viewport.sizeDelta = new Vector2(width, 440f);
+
+            // 透明 Image 只为接收滚轮/拖拽：ScrollRect 需要指针下有 raycast 目标才会响应事件。
+            var hitArea = viewport.gameObject.AddComponent<Image>();
+            hitArea.color = new Color(0f, 0f, 0f, 0f);
+            hitArea.raycastTarget = true;
+            viewport.gameObject.AddComponent<RectMask2D>();
+
+            var scroll = viewport.gameObject.AddComponent<ScrollRect>();
+            scroll.horizontal = false;
+            scroll.vertical = true;
+            scroll.movementType = ScrollRect.MovementType.Clamped;
+            scroll.scrollSensitivity = 40f;
+            scroll.inertia = false;
+            scroll.viewport = viewport;
+
+            RectTransform content = UiBuilder.CreateRect(viewport, AbilitiesName + "Content");
+            content.anchorMin = new Vector2(0f, 1f);
+            content.anchorMax = new Vector2(1f, 1f);
+            content.pivot = new Vector2(0.5f, 1f);
+            content.anchoredPosition = Vector2.zero;
+            content.sizeDelta = new Vector2(0f, 0f);
+
+            var text = content.gameObject.AddComponent<Text>();
+            text.text = string.Empty;
+            text.font = UiBuilder.GetFont();
+            text.fontSize = 18;
+            text.color = StatsValueColor;
+            text.alignment = TextAnchor.UpperLeft;
+            text.horizontalOverflow = HorizontalWrapMode.Wrap;
+            text.verticalOverflow = VerticalWrapMode.Overflow;
+            text.supportRichText = true;
+            text.raycastTarget = false;
+
+            // Text 自身是 ILayoutElement：由 VerticalLayoutGroup 撑高，再用 ContentSizeFitter 量出内容高度。
+            var layout = content.gameObject.AddComponent<VerticalLayoutGroup>();
+            layout.padding = new RectOffset(0, 8, 0, 0);
+            layout.childControlWidth = true;
+            layout.childControlHeight = true;
+            layout.childForceExpandWidth = true;
+            layout.childForceExpandHeight = false;
+
+            var fitter = content.gameObject.AddComponent<ContentSizeFitter>();
+            fitter.horizontalFit = ContentSizeFitter.FitMode.Unconstrained;
+            fitter.verticalFit = ContentSizeFitter.FitMode.PreferredSize;
+
+            scroll.content = content;
             return text;
         }
 

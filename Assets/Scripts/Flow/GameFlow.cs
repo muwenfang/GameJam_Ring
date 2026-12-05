@@ -92,6 +92,29 @@ namespace Ring.Flow
         private BattleMapId displayedMap = BattleMapId.Map01;
         private CharacterInstance pendingDeathVictim;
 
+        /// <summary>12-05：击杀后先选奖励、再敲死亡钟；奖励落地前先把这次死亡暂存在这里。</summary>
+        private PendingKillDeath pendingKillDeath;
+
+        /// <summary>一次尚未敲钟的死亡：奖励面板关闭/结算后由 HandleRewardResolved 统一敲钟。</summary>
+        private sealed class PendingKillDeath
+        {
+            public PendingKillDeath(int victimId, int killerId, bool normalPhase, CharacterInstance victim)
+            {
+                VictimId = victimId;
+                KillerId = killerId;
+                NormalPhase = normalPhase;
+                Victim = victim;
+            }
+
+            public int VictimId { get; }
+
+            public int KillerId { get; }
+
+            public bool NormalPhase { get; }
+
+            public CharacterInstance Victim { get; }
+        }
+
         /// <summary>最近一次致死伤害的攻击者：victimId → killerId（B6/B11 的奖励要发给谁）。</summary>
         private readonly Dictionary<int, int> lastKillerByVictim = new Dictionary<int, int>();
 
@@ -303,6 +326,7 @@ namespace Ring.Flow
             CurrentPlan = null;
             initialMaps.Clear();
             pendingDeathVictim = null;
+            pendingKillDeath = null;
             lastKillerByVictim.Clear();
             randomSource = null;
             displayedMap = BattleMaps.ClampToValid(fixedMap);
@@ -518,42 +542,88 @@ namespace Ring.Flow
                 ? BuildKillRewardCards(character, killerId)
                 : null;
 
-            // B3：出现死亡一定触发钟声，且必定为位置钟声；两个都不例外。
-            // NotifyDeath 内部会敲位置钟声并重置 30 秒计时（B4 的「未触发死亡钟声」前提）。
-            pendingDeathVictim = normalPhase ? character : null;
-            if (bellSystem != null)
+            // 淘汰制玩家阵亡：没有可选项，直接敲死亡钟并判负。
+            if (!normalPhase && isPlayer)
             {
-                bellSystem.NotifyDeath(character.Id);
+                RingDeathBell(new PendingKillDeath(character.Id, killerId, false, character), -1);
+                Flow.NotifyPlayerDefeated("玩家在淘汰赛阵亡");
+                return;
             }
 
-            if (!normalPhase)
+            // 12-05：这一杀若直接结束对局（淘汰制只剩 2 人），不弹奖励，
+            // 立刻敲钟让 HandleBellRung / EvaluateOutcome 判胜负，避免本局结束后还在选牌。
+            bool lastEliminationKill = !normalPhase
+                && bellSystem != null && bellSystem.Runtime != null
+                && bellSystem.Runtime.Registry.InPlayCount <= 2;
+
+            // 12-05 需求：击杀后先选奖励，再敲死亡钟换场地。
+            // 面板打开期间时停；HandleRewardResolved 在选项落地后统一敲这一次钟。
+            if (!lastEliminationKill && CanOfferKillReward(killerId, character))
             {
-                // 淘汰制：死亡即淘汰，卡牌进组件池（BellRuntime.NotifyDeath 已处理）。
-                if (isPlayer)
+                pendingKillDeath = new PendingKillDeath(character.Id, killerId, normalPhase, character);
+                OfferKillReward(killerId, character, rewardCards);
+                if (pendingKillDeath != null)
                 {
-                    Flow.NotifyPlayerDefeated("玩家在淘汰赛阵亡");
-                    return;
-                }
-
-                if (logFlow)
-                {
-                    Debug.Log("[流程] " + character.DisplayName + " 在淘汰赛阵亡，已离场。", this);
-                }
-
-                // B11 修订：淘汰制也不再走「池取/回20%」的旧二选一，而是和收集阶段共用
-                // 被击败者五槽替换面板（牌已在组件池里，替换时从池中取对应卡）。
-                EvaluateOutcome();
-                if (Flow.State == MatchState.Elimination)
-                {
-                    OfferKillReward(killerId, character, rewardCards);
+                    // 面板没有真正开起来（或人机同步结算却没有回调）：兜底立刻敲钟。
+                    PendingKillDeath pending = pendingKillDeath;
+                    pendingKillDeath = null;
+                    RingDeathBell(pending, -1);
                 }
 
                 return;
             }
 
-            // 普通阶段：B8 复活 / 重新分配区域 / 重新匹配都在 HandleBellRung 里完成，
-            // 回来时被击杀者已经是满血在场状态，正好可以结算击杀奖励。
-            OfferKillReward(killerId, character, rewardCards);
+            if (!normalPhase && logFlow)
+            {
+                Debug.Log("[流程] " + character.DisplayName + " 在淘汰赛阵亡，已离场。", this);
+            }
+
+            RingDeathBell(new PendingKillDeath(character.Id, killerId, normalPhase, character), -1);
+        }
+
+        /// <summary>
+        /// 12-05：死亡钟声的唯一入口。普通阶段的被击杀者会在 HandleBellRung 里复活并重新分配区域；
+        /// trackTargetId >= 0 时把追踪并进这次钟声，让追踪者与被追踪者被配到同一场地。
+        /// </summary>
+        private void RingDeathBell(PendingKillDeath pending, int trackTargetId)
+        {
+            if (pending == null || bellSystem == null)
+            {
+                return;
+            }
+
+            pendingDeathVictim = pending.NormalPhase ? pending.Victim : null;
+            int trackerId = trackTargetId >= 0 ? pending.KillerId : -1;
+            if (logFlow)
+            {
+                Debug.Log("[流程] 敲死亡钟：victim=" + pending.VictimId + " killer=" + pending.KillerId
+                    + (trackTargetId >= 0 ? " 追踪=" + trackTargetId : string.Empty), this);
+            }
+
+            bellSystem.NotifyDeath(pending.VictimId, trackerId, trackTargetId);
+        }
+
+        /// <summary>能否给这名击杀者发奖励（人机/玩家、淘汰制最后一杀、已离场等情况都不发）。</summary>
+        private bool CanOfferKillReward(int killerId, CharacterInstance victim)
+        {
+            if (!enableKillRewards || killRewardGate == null || bellSystem == null || bellSystem.Runtime == null)
+            {
+                return false;
+            }
+
+            // 复制体不是参与者，也没有牌可夺；玩家阵亡时击杀者是 AI，不需要问玩家。
+            if (victim == null || killerId < 0 || killerId == victim.Id || BellClone.IsCloneId(killerId))
+            {
+                return false;
+            }
+
+            if (Flow.State != MatchState.Collect && Flow.State != MatchState.Elimination)
+            {
+                return false;
+            }
+
+            IBellParticipant killer = bellSystem.GetParticipant(killerId);
+            return killer != null && killer.IsInPlay;
         }
 
         // ---------- B6 / B11 / 击杀替换奖励 ----------
@@ -565,24 +635,13 @@ namespace Ring.Flow
         /// </summary>
         private void OfferKillReward(int killerId, CharacterInstance victim, List<KillRewardCard> rewardCards)
         {
-            if (!enableKillRewards || killRewardGate == null || bellSystem == null || bellSystem.Runtime == null)
-            {
-                return;
-            }
-
-            // 复制体不是参与者，也没有牌可夺；玩家阵亡时击杀者是 AI，不需要问玩家。
-            if (killerId < 0 || killerId == victim.Id || BellClone.IsCloneId(killerId))
-            {
-                return;
-            }
-
-            if (Flow.State != MatchState.Collect && Flow.State != MatchState.Elimination)
+            if (!CanOfferKillReward(killerId, victim))
             {
                 return;
             }
 
             IBellParticipant killer = bellSystem.GetParticipant(killerId);
-            if (killer == null || !killer.IsInPlay)
+            if (killer == null)
             {
                 return;
             }
@@ -618,16 +677,57 @@ namespace Ring.Flow
                     : "时停中：任选一张替换自己对应槽位；被夺方会从总池随机补一张。不替换则恢复至满生命。",
                 ChoiceA = KillRewardChoice.SwapCard,
                 LabelA = "确认替换",
+                ChoiceB = KillRewardChoice.TrackTarget,
+                LabelB = "追踪：选择目标",
                 HealLabel = elimination ? "放弃替换 · 回复 20%" : "放弃替换 · 回复至 100%",
                 HealHint = elimination
-                    ? "时停中：五槽任选一张替换自己的同槽位；牌已在组件池里。不替换则恢复 20% 生命。"
-                    : "时停中：五槽任选一张替换自己的同槽位；被夺方会从总池随机补一张。不替换则恢复至满生命。",
+                    ? "时停中：特质（含普攻）/ 本我 / 自我 / 超我任选一张换到同槽位（特质与普攻是一张牌，换了普攻一起换）；牌已在组件池里。不替换则恢复 20% 生命。"
+                    : "时停中：特质（含普攻）/ 本我 / 自我 / 超我任选一张换到同槽位（特质与普攻是一张牌，换了普攻一起换）；被夺方会从总池随机补一张。不替换则恢复至满生命。",
                 DefaultChoice = KillRewardChoice.HealInstead
             };
 
             for (int i = 0; i < rewardCards.Count; i++)
             {
                 offer.AddCard(rewardCards[i]);
+            }
+
+            // 追踪候选：场上其他人（不含击杀者，且跳过上一次追踪的双方，B7）。
+            if (bellSystem != null && bellSystem.Runtime != null)
+            {
+                IReadOnlyList<IBellParticipant> inPlay = bellSystem.Runtime.Registry.GetInPlay();
+                for (int i = 0; i < inPlay.Count; i++)
+                {
+                    IBellParticipant target = inPlay[i];
+                    if (target == null || target.Id == killerId)
+                    {
+                        continue;
+                    }
+
+                    if (target.Id == victim.Id)
+                    {
+                        // 刚被击败的人马上会复活（普通阶段）或已经淘汰，不适合当追踪目标。
+                        continue;
+                    }
+
+                    if (bellSystem.Runtime.Tracking.IsTrackingParty(target.Id))
+                    {
+                        continue;
+                    }
+
+                    var targetCards = new List<AbilityCard>(target.Traits.Count + target.Skills.Count);
+                    for (int t = 0; t < target.Traits.Count; t++)
+                    {
+                        targetCards.Add(new AbilityCard(target.Traits[t].Persona, AbilitySlot.Trait));
+                    }
+
+                    for (int s = 0; s < target.Skills.Count; s++)
+                    {
+                        SkillCard skill = target.Skills[s];
+                        targetCards.Add(new AbilityCard(skill.Persona, AbilitySlots.FromSkillTier(skill.Tier)));
+                    }
+
+                    offer.AddTrackTarget(new KillRewardTrackTarget(target.Id, TrackTargetLabel(target.Id), targetCards));
+                }
             }
 
             if (logFlow)
@@ -644,24 +744,92 @@ namespace Ring.Flow
             }
         }
 
+        /// <summary>追踪页里人机统一叫「敌人N」，不提前暴露人设名。</summary>
+        private string TrackTargetLabel(int participantId)
+        {
+            if (participantId == PlayerId)
+            {
+                return "玩家";
+            }
+
+            if (spawner == null)
+            {
+                return "敌人";
+            }
+
+            int index = 0;
+            IReadOnlyList<CharacterInstance> instances = spawner.Instances;
+            for (int i = 0; i < instances.Count; i++)
+            {
+                CharacterInstance character = instances[i];
+                if (character == null || character.IsPlayer)
+                {
+                    continue;
+                }
+
+                index++;
+                if (character.Id == participantId)
+                {
+                    return "敌人" + index;
+                }
+            }
+
+            return "敌人";
+        }
+
+        private static bool HasTrait(IBellParticipant participant, PersonaId persona)        {
+            if (participant == null)
+            {
+                return false;
+            }
+
+            IReadOnlyList<TraitCard> traits = participant.Traits;
+            for (int i = 0; i < traits.Count; i++)
+            {
+                if (traits[i].Persona == persona)
+                {
+                    return true;
+                }
+            }
+
+            return false;
+        }
+
         /// <summary>
-        /// 在收牌 / 清空 Loadout 之前，把被击败者的五个能力槽拷成面板行。
-        /// 12-03 修订：已集齐人设的牌锁定，既不能被夺走，也不会被胜者的替换顶掉。
+        /// 在收牌 / 清空 Loadout 之前，把被击败者的能力槽拷成面板行。
+        /// 特质与普攻是同一张牌，只出一行；已有同人设特质或特质已满的行置灰。
         /// </summary>
         private List<KillRewardCard> BuildKillRewardCards(CharacterInstance victim, int killerId)
         {
             var rows = new List<KillRewardCard>(AbilitySlots.Count);
+            IBellParticipant killer = bellSystem != null ? bellSystem.GetParticipant(killerId) : null;
+            bool traitsFull = killer != null && killer.Traits.Count >= AbilityLoadout.MaxTraits;
+
             for (int i = 0; i < AbilitySlots.Count; i++)
             {
                 AbilitySlot slot = AbilitySlots.All[i];
+
+                // 特质与普攻是同一张牌（抢到特质，普攻跟着一起变），面板只出一行「特质·普攻」。
+                if (slot == AbilitySlot.BasicAttack)
+                {
+                    continue;
+                }
+
                 AbilityCard card = default;
                 bool hasCard = victim != null
                     && victim.Loadout != null
                     && victim.Loadout.TryGet(slot, out card)
                     && card.IsValid;
 
-                // 12-03 四次修订：只展示、不锁定；五槽只要有牌就能选。
-                rows.Add(new KillRewardCard(slot, hasCard ? card : default, hasCard, false));
+                // 已经有这个人设的特质（或特质已满）时，这一行选了也只是白选：置灰。
+                bool locked = false;
+                if (hasCard && slot == AbilitySlot.Trait && killer != null)
+                {
+                    PersonaId traitPersona = card.Persona;
+                    locked = traitsFull || HasTrait(killer, traitPersona);
+                }
+
+                rows.Add(new KillRewardCard(slot, hasCard ? card : default, hasCard, locked));
             }
 
             return rows;
@@ -743,6 +911,18 @@ namespace Ring.Flow
                 return;
             }
 
+            // 12-05：先选后换场地。面板已经关闭（OfferClosed），选项落地，此刻才敲死亡钟；
+            // 淘汰制的牌在死亡钟里才进组件池，所以钟要先于「替换 / 取池」结算。
+            int trackTargetId = choice == KillRewardChoice.TrackTarget ? offer.TrackTargetId : -1;
+            bool deferredDeathBell = false;
+            PendingKillDeath pending = pendingKillDeath;
+            if (pending != null && pending.VictimId == offer.VictimId && pending.KillerId == offer.KillerId)
+            {
+                pendingKillDeath = null;
+                deferredDeathBell = true;
+                RingDeathBell(pending, trackTargetId);
+            }
+
             switch (choice)
             {
                 case KillRewardChoice.StealCard:
@@ -769,8 +949,22 @@ namespace Ring.Flow
                     break;
 
                 case KillRewardChoice.TrackTarget:
-                    // B5/B10：追踪会立刻强制一次位置钟声，把追踪者换到目标所在区域。
-                    bellSystem.NotifyTracking(offer.KillerId, offer.VictimId);
+                    // 12-05：追踪已经并进这次死亡钟声（见上面的 deferredDeathBell），
+                    // 钟声响起时追踪双方就会被配到同一场地，不再额外多敲一次钟。
+                    if (!deferredDeathBell)
+                    {
+                        bellSystem.NotifyTracking(offer.KillerId, offer.TrackTargetId);
+                    }
+                    else if (trackTargetId < 0)
+                    {
+                        Debug.LogWarning("[流程] 追踪目标无效，本次追踪未登记。");
+                    }
+
+                    if (logFlow)
+                    {
+                        Debug.Log("[流程] B6 " + offer.KillerName + " 追踪了参与者 " + offer.TrackTargetId + "。", this);
+                    }
+
                     break;
 
                 case KillRewardChoice.TakeFromPool:
@@ -873,11 +1067,16 @@ namespace Ring.Flow
             AbilityCard card = row.Card;
             bool elimination = Flow.State == MatchState.Elimination;
 
-            // 普攻不在 BellParticipant 的卡表里，单独走 Loadout 交换（12-03 修订：五槽都可换）。
-            // 淘汰制下被击败者对象可能已被移出场地，所以这一支只依赖胜者自己的装备表。
+            // 特质与普攻是同一张牌：面板只出「特质」行，普攻由 RefreshLoadout 跟着特质一起换。
+            // 这里保留一个兜底，避免旧存档 / 其它入口塞进来一张孤立的普攻行。
             if (card.Slot == AbilitySlot.BasicAttack)
             {
-                return TryApplyBasicAttackSwap(offer, card, elimination);
+                if (logFlow)
+                {
+                    Debug.LogWarning("[击杀替换] 普攻不再单独替换（已与特质捆绑），请改选特质行。");
+                }
+
+                return false;
             }
 
             IBellParticipant killer = bellSystem.GetParticipant(offer.KillerId);
@@ -1019,55 +1218,6 @@ namespace Ring.Flow
             }
 
             victim.AddSkill(skill);
-        }
-
-        /// <summary>
-        /// 普攻槽的夺取：胜者的普攻换成被击败者的普攻；收集阶段被击败者从五人设普攻池随机补一张，
-        /// 淘汰制不再补（被击败者已出局）。普攻不参与 BellParticipant 的卡表，只能直接改 AbilityLoadout。
-        /// </summary>
-        private bool TryApplyBasicAttackSwap(KillRewardOffer offer, AbilityCard taken, bool elimination)
-        {
-            if (spawner == null)
-            {
-                return false;
-            }
-
-            CharacterInstance killerChar = spawner.FindCharacter(offer.KillerId);
-            CharacterInstance victimChar = spawner.FindCharacter(offer.VictimId);
-            bool needVictim = !elimination;
-            if (killerChar == null || killerChar.Loadout == null
-                || (needVictim && (victimChar == null || victimChar.Loadout == null)))
-            {
-                Debug.LogWarning("[击杀替换] 普攻交换失败：找不到胜者/被击败者（killer=" + offer.KillerId
-                    + " victim=" + offer.VictimId + "）。");
-                return false;
-            }
-
-            AbilityCard oldBasic = default;
-            killerChar.Loadout.TryGet(AbilitySlot.BasicAttack, out oldBasic);
-            killerChar.Loadout.RemoveSlot(AbilitySlot.BasicAttack);
-            if (!killerChar.Loadout.TryAdd(new AbilityCard(taken.Persona, AbilitySlot.BasicAttack), out _))
-            {
-                if (oldBasic.IsValid)
-                {
-                    killerChar.Loadout.TryAdd(oldBasic, out _);
-                }
-
-                Debug.LogWarning("[击杀替换] 普攻交换失败：胜者装备表拒绝 " + taken.ToDisplayName() + "。");
-                return false;
-            }
-
-            Debug.Log("[击杀替换] 普攻交换：" + (oldBasic.IsValid ? oldBasic.ToDisplayName() : "空")
-                + " → " + taken.ToDisplayName() + "（胜者 " + offer.KillerId + "）。");
-
-            if (!elimination)
-            {
-                victimChar.Loadout.RemoveSlot(AbilitySlot.BasicAttack);
-                victimChar.Loadout.TryAdd(
-                    new AbilityCard(PickPersonaExcept(taken.Persona), AbilitySlot.BasicAttack), out _);
-            }
-
-            return true;
         }
 
         /// <summary>
@@ -1663,6 +1813,12 @@ namespace Ring.Flow
             if (logFlow)
             {
                 Debug.Log("[流程] " + from.ToDisplayName() + " → " + to.ToDisplayName(), this);
+            }
+
+            // 12-05：离开对局（胜利/失败/返回菜单）时，尚未敲出的死亡钟直接作废。
+            if (pendingKillDeath != null && to != MatchState.Collect && to != MatchState.Elimination)
+            {
+                pendingKillDeath = null;
             }
 
             if (StateChanged != null)

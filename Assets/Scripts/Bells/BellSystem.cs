@@ -13,7 +13,8 @@ namespace Ring.Bells
     /// 1）场景里放一个挂了本脚本的物体（或从代码 new GameObject 后 AddComponent）；
     /// 2）角色脚本实现 IBellParticipant 并在开局调用 Register；
     /// 3）订阅 BellRung / PhaseChanged 做播报、转场与 UI；
-    /// 4）击杀后调用 NotifyDeath，选择追踪时调用 NotifyTracking（B5/B6 会自动强制位置钟声）。
+    /// 4）击杀后先发奖励、再调用 NotifyDeath；若选择追踪，用带 tracker/tracked 的重载，
+    ///    一次死亡钟声即可换场地并保证追踪双方同场。
     /// </summary>
     [DisallowMultipleComponent]
     [AddComponentMenu("钟声/钟声系统 BellSystem")]
@@ -180,6 +181,15 @@ namespace Ring.Bells
         public BellResult NotifyDeath(int deadParticipantId)
         {
             return Runtime != null ? Runtime.NotifyDeath(deadParticipantId) : null;
+        }
+
+        /// <summary>
+        /// 12-05：击杀奖励选「追踪」时，把追踪登记并进这一次死亡钟声，
+        /// 一次钟声完成「先选、后换场地」，且追踪双方必在同一场地。
+        /// </summary>
+        public BellResult NotifyDeath(int deadParticipantId, int trackerId, int trackedId)
+        {
+            return Runtime != null ? Runtime.NotifyDeath(deadParticipantId, trackerId, trackedId) : null;
         }
 
         /// <summary>B5/B6：击杀后选择追踪 → 本次必定位置钟声。</summary>

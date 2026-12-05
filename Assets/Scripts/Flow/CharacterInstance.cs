@@ -737,7 +737,7 @@ namespace Ring.Flow
             combat.OwnerId = id;
             combat.Reset();
 
-            // 12-04 修订：玩家攻击力 +20%（常驻倍率，不随状态过期）。
+            // 12-04 玩家攻击力 +20%；12-05 再 +20% → 合计 +40%（常驻倍率，不随状态过期）。
             if (isPlayer)
             {
                 combat.Status.BaseDamageDealtMultiplier = CharacterBalance.PlayerOutgoingDamageMultiplier;
@@ -1250,6 +1250,9 @@ namespace Ring.Flow
             List<AbilityCard> rejected;
             loadout.SyncFromBellCards(Participant.Traits, Participant.Skills, out rejected);
 
+            // 特质与普攻是同一张牌：不管上面同步下来的是哪张特质，普攻都跟着最新那张走。
+            SyncBasicAttackFromTraits();
+
             if (rejected != null && rejected.Count > 0)
             {
                 var builder = new System.Text.StringBuilder();
@@ -1288,6 +1291,60 @@ namespace Ring.Flow
 
             // 特质可能刚被夺取/重新分配：形象跟着「特质所属人设」走，这里统一刷新。
             BuildVisual();
+        }
+
+        /// <summary>
+        /// 当前这张普攻属于哪个人设：跟着「最新获得的特质」走。没有特质时退回本命人设。
+        /// 已经集齐完整人设时以集齐的人设为准（否则捡了别家特质会把形象/普攻从集齐人设上拽下来）。
+        /// </summary>
+        public PersonaId CurrentBasicAttackPersona
+        {
+            get
+            {
+                if (HasCompleteSet)
+                {
+                    return CompletedPersona;
+                }
+
+                if (Participant != null && Participant.Traits.Count > 0)
+                {
+                    return Participant.Traits[Participant.Traits.Count - 1].Persona;
+                }
+
+                return persona;
+            }
+        }
+
+        /// <summary>
+        /// 特质与普攻捆绑成同一张牌：普攻槽始终等于「最新特质的那张普攻」。
+        /// 抢到别人的特质 → 普攻一起变成别人的；特质被夺走 → 普攻退回剩下的最新一张。
+        /// </summary>
+        private void SyncBasicAttackFromTraits()
+        {
+            if (loadout == null)
+            {
+                return;
+            }
+
+            PersonaId desired = CurrentBasicAttackPersona;
+            AbilityCard current;
+            bool hasCurrent = loadout.TryGet(AbilitySlot.BasicAttack, out current);
+            if (hasCurrent && current.Persona == desired)
+            {
+                return;
+            }
+
+            var next = new AbilityCard(desired, AbilitySlot.BasicAttack);
+            if (!next.IsValid)
+            {
+                return;
+            }
+
+            loadout.RemoveSlot(AbilitySlot.BasicAttack);
+            if (!loadout.TryAdd(next, out _) && hasCurrent)
+            {
+                loadout.TryAdd(current, out _);
+            }
         }
 
         /// <summary>
@@ -1396,7 +1453,7 @@ namespace Ring.Flow
                 stats.AttackIntervalSeconds);
         }
 
-        /// <summary>发放本命普攻卡（普攻不属于钟声卡池，生成时直接给）。</summary>
+        /// <summary>发放当前该有的普攻卡（特质与普攻捆绑：跟着最新特质 / 集齐人设走，不一定是本命）。</summary>
         public void GrantBasicAttack()
         {
             if (loadout == null)
@@ -1404,7 +1461,8 @@ namespace Ring.Flow
                 return;
             }
 
-            loadout.TryAdd(new AbilityCard(persona, AbilitySlot.BasicAttack), out _);
+            loadout.RemoveSlot(AbilitySlot.BasicAttack);
+            loadout.TryAdd(new AbilityCard(CurrentBasicAttackPersona, AbilitySlot.BasicAttack), out _);
         }
 
         private void ApplyRestoredHealth(float restored)

@@ -70,5 +70,74 @@ namespace Ring.Bells
             return context.Tracking.IsExcludedFromPositionSwap(
                 participantId, context.Trigger, context.Rules.TrackingExclusion);
         }
+
+        /// <summary>
+        /// B7「一定能在同一个场地」：把追踪者与被追踪者收集成强制对。
+        /// 只有两人都参加本次位置配对时才生效；同一个人不会被塞进两组。
+        /// </summary>
+        protected static void CollectTrackingPairs(
+            BellContext context,
+            IReadOnlyList<int> candidateIds,
+            List<BellMatchPair> pairs)
+        {
+            if (context == null || context.Tracking == null || candidateIds == null || pairs == null)
+            {
+                return;
+            }
+
+            IReadOnlyList<TrackingEntry> entries = context.Tracking.Entries;
+            if (entries == null)
+            {
+                return;
+            }
+
+            for (int i = 0; i < entries.Count; i++)
+            {
+                TrackingEntry entry = entries[i];
+                if (entry == null || entry.TrackerId == entry.TargetId)
+                {
+                    continue;
+                }
+
+                if (!ContainsId(candidateIds, entry.TrackerId) || !ContainsId(candidateIds, entry.TargetId))
+                {
+                    continue;
+                }
+
+                if (ContainsIdInPairs(pairs, entry.TrackerId) || ContainsIdInPairs(pairs, entry.TargetId))
+                {
+                    continue;
+                }
+
+                pairs.Add(new BellMatchPair(entry.TrackerId, entry.TargetId));
+            }
+        }
+
+        private static bool ContainsId(IReadOnlyList<int> ids, int id)
+        {
+            for (int i = 0; i < ids.Count; i++)
+            {
+                if (ids[i] == id)
+                {
+                    return true;
+                }
+            }
+
+            return false;
+        }
+
+        private static bool ContainsIdInPairs(List<BellMatchPair> pairs, int id)
+        {
+            for (int i = 0; i < pairs.Count; i++)
+            {
+                BellMatchPair pair = pairs[i];
+                if (pair != null && (pair.FirstId == id || pair.SecondId == id))
+                {
+                    return true;
+                }
+            }
+
+            return false;
+        }
     }
 }

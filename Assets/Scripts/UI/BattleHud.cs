@@ -5,6 +5,7 @@ using Ring.Abilities;
 using Ring.Bells;
 using Ring.Characters;
 using Ring.Flow;
+using Ring.Inputs;
 using Ring.Maps;
 using UnityEngine;
 using UnityEngine.UI;
@@ -125,6 +126,27 @@ namespace Ring.UI
         private const string MapInfoLabelAliasName = "MapInfoLabel";
 
         private const string DetailName = "Detail";
+
+        // 槽格最底一行的按键提示（留空则按这个名字自动找、再没有就运行时补建）。
+        // 子物体结构 = 白底（Image，胶囊形）+ 黑字（Text），文字是底块的子物体。
+        private const string KeyHintName = "KeyHint";
+        private const string KeyHintAliasName = "KeyLabel";
+
+        /// <summary>
+        /// 按键提示角标的高度。槽格只有 148×32 时塞不下「人设名 + 白底键位」两行，
+        /// 所以键位做成贴右下角的**长方形**小角标（宽度随文案变），人设名靠左让位，整体高度不变。
+        /// </summary>
+        private const float KeyHintChipHeight = 18f;
+
+        /// <summary>角标距格子右 / 下边缘的内缩。</summary>
+        private const float KeyHintChipInset = 3f;
+
+        /// <summary>角标宽度范围：短文案（1）不缩成方块，长文案（未绑定）也不撑破格子。</summary>
+        private const float KeyHintChipMinWidth = 20f;
+        private const float KeyHintChipMaxWidth = 52f;
+
+        /// <summary>角标里文字左右各留的内边距。</summary>
+        private const float KeyHintTextPadding = 3f;
 
         // 冷却显示：槽格下的两个可选子物体（留空则按这些名字自动找、再没有就运行时补建）。
         // CooldownMask 盖在槽格上，从下往上收，负责「变灰」；Cooldown 是压在蒙版之上的剩余秒数。
@@ -264,8 +286,8 @@ namespace Ring.UI
         [SerializeField] private float traitSlotSpacing = 8f;
 
         [SerializeField]
-        [Tooltip("补建「两行式」槽格时的兜底高度（上行槽位名、下行人设名）。")]
-        private float slotChipHeight = 58f;
+        [Tooltip("补建「两行式」槽格时的兜底高度（上行槽位名、中间人设名、底部按键提示三行）。")]
+        private float slotChipHeight = 68f;
 
         [SerializeField]
         [Tooltip("两行式槽格的上行（槽位名）字号。")]
@@ -280,6 +302,65 @@ namespace Ring.UI
         private bool fitSlotText = true;
 
         [SerializeField] private int fitSlotTextMinFontSize = 11;
+
+        [Header("按键提示")]
+        [SerializeField]
+        [Tooltip("在每格最底一行显示该槽对应的玩家按键（读当前键位表，改键后自动跟着变）。")]
+        private bool showSlotKeyHints = true;
+
+        [SerializeField]
+        [Tooltip("格子里没有 KeyHint 子物体时运行时补建；关掉则完全用你手搭的那个。")]
+        private bool buildKeyHintIfMissing = true;
+
+        [SerializeField]
+        [Tooltip("调试：打印按键提示角标与人设名的实际布局数值。")]
+        private bool debugKeyHintLayout;
+
+        [SerializeField]
+        [Tooltip("【已废弃，仅保留兼容】按键提示字号现在按角标高度自动推导（11~14），此项不再参与计算。")]
+        private int slotKeyFontSize = 13;
+
+        [SerializeField]
+        [Tooltip("按键提示的文字色：白底上用黑字，对比度最高。")]
+        private Color slotKeyHintColor = new Color(0.06f, 0.07f, 0.09f, 1f);
+
+        [SerializeField]
+        [Tooltip("空格或未拿到牌时的按键文字色：比正常色淡，但仍要一眼能看清。")]
+        private Color emptySlotKeyHintColor = new Color(0.38f, 0.41f, 0.46f, 1f);
+
+        [SerializeField]
+        [Tooltip("按键提示的底块颜色（白底）。")]
+        private Color keyHintChipColor = new Color(0.97f, 0.98f, 1f, 1f);
+
+        [SerializeField]
+        [Tooltip("空格或未拿到牌时的底块颜色：稍灰一点，和「已可用」区分开。")]
+        private Color emptyKeyHintChipColor = new Color(0.78f, 0.81f, 0.86f, 0.9f);
+
+        /// <summary>
+        /// 白底黑字这套方案要求文字足够深。场景里存着的旧值（0.28,0.33,0.4,0.78）是
+        /// 「深色格子上淡色字」时代的配色，用在这里会糊成灰。运行时只在这类明显偏亮/偏透时校正，
+        /// 用户主动调过的深色不受影响。
+        /// </summary>
+        private Color ResolvedKeyHintTextColor
+        {
+            get
+            {
+                bool tooLight = slotKeyHintColor.grayscale > 0.35f;
+                bool tooFaint = slotKeyHintColor.a < 0.9f;
+                return (tooLight || tooFaint) ? new Color(0.06f, 0.07f, 0.09f, 1f) : slotKeyHintColor;
+            }
+        }
+
+        /// <summary>空格子用的文字色，同样做一次「是否偏亮/偏透」的校正。</summary>
+        private Color ResolvedEmptyKeyHintTextColor
+        {
+            get
+            {
+                bool tooLight = emptySlotKeyHintColor.grayscale > 0.65f;
+                bool tooFaint = emptySlotKeyHintColor.a < 0.75f;
+                return (tooLight || tooFaint) ? new Color(0.38f, 0.41f, 0.46f, 1f) : emptySlotKeyHintColor;
+            }
+        }
 
         [Header("文案：技能槽")]
         [SerializeField]
@@ -402,6 +483,12 @@ namespace Ring.UI
             /// <summary>槽位名（两行式的上行）；单行式格子为 null。</summary>
             public readonly List<Text> captions = new List<Text>(AbilitySlots.Count);
 
+            /// <summary>最底一行的按键提示；手搭没给且禁止补建时为 null。</summary>
+            public readonly List<Text> keyHints = new List<Text>(AbilitySlots.Count);
+
+            /// <summary>按键提示的白底块（胶囊）；手搭只给了 Text、没有底块时由代码补建。</summary>
+            public readonly List<Image> keyHintChips = new List<Image>(AbilitySlots.Count);
+
             /// <summary>冷却剩余秒数（压在蒙版之上）；手搭没给且禁止补建时为 null。</summary>
             public readonly List<Text> cooldownLabels = new List<Text>(AbilitySlots.Count);
 
@@ -430,6 +517,7 @@ namespace Ring.UI
         private float lookTimer;
         private string mapInfoSignature = string.Empty;
         private string lookSignature = string.Empty;
+        private string keyHintSignature = string.Empty;
         private bool warnedNoFlow;
 
         /// <summary>上一次刷新用的阶段；只在阶段切换时改底牌 / 标签的外观，不每帧刷 UI。</summary>
@@ -504,6 +592,11 @@ namespace Ring.UI
             for (int i = 0; i < view.cooldownLabels.Count; i++)
             {
                 EnsureFont(view.cooldownLabels[i]);
+            }
+
+            for (int i = 0; i < view.keyHints.Count; i++)
+            {
+                EnsureFont(view.keyHints[i]);
             }
         }
 
@@ -685,6 +778,7 @@ namespace Ring.UI
             }
 
             EnsureCooldownWidgets(view);
+            EnsureKeyHintWidgets(view);
 
             if (!fitSlotText)
             {
@@ -712,14 +806,23 @@ namespace Ring.UI
 
                 // 冷却显示是可选的：手搭了 Cooldown / CooldownMask 就沿用，没有后面再补。
                 // 认槽位时必须把 Cooldown 这个 Text 排除，否则「单行式 + 冷却秒数」会被误判成两行式。
+                // 按键提示（KeyHint）同理：它是最底一行，绝不能算进「槽位名 / 人设名」。
                 Text cooldownLabel = FindChildText(child, CooldownLabelName, CooldownLabelAliasName);
                 Image cooldownMask = FindChildImage(child, CooldownMaskName, CooldownMaskAliasName);
+                Text keyHint = FindChildText(child, KeyHintName, KeyHintAliasName);
+                Image keyHintChip = FindChildImage(child, KeyHintName, KeyHintAliasName);
+                if (keyHintChip == null && keyHint != null)
+                {
+                    keyHintChip = keyHint.transform.parent != child
+                        ? keyHint.transform.parent.GetComponent<Image>()
+                        : null;
+                }
 
                 Text[] allTexts = child.GetComponentsInChildren<Text>(true);
                 var texts = new List<Text>(2);
                 for (int t = 0; t < allTexts.Length; t++)
                 {
-                    if (allTexts[t] != null && allTexts[t] != cooldownLabel)
+                    if (allTexts[t] != null && allTexts[t] != cooldownLabel && allTexts[t] != keyHint)
                     {
                         texts.Add(allTexts[t]);
                     }
@@ -745,6 +848,8 @@ namespace Ring.UI
 
                 view.cooldownLabels.Add(cooldownLabel);
                 view.cooldownMasks.Add(cooldownMask);
+                view.keyHints.Add(keyHint);
+                view.keyHintChips.Add(keyHintChip);
             }
 
             var group = view.row.GetComponent<HorizontalLayoutGroup>();
@@ -803,8 +908,11 @@ namespace Ring.UI
                 labelRect.anchorMin = Vector2.zero;
                 labelRect.anchorMax = Vector2.one;
                 labelRect.pivot = new Vector2(0.5f, 0.5f);
+                // 角标贴右下角，人设名右侧让出角标宽度即可，纵向不需要额外让位。
+                // 这里先用最宽值兜底，运行时会由 ApplyKeyHints 按实际文案宽度收紧。
                 labelRect.offsetMin = new Vector2(3f, 2f);
-                labelRect.offsetMax = new Vector2(-3f, -(slotCaptionFontSize + 7f));
+                labelRect.offsetMax = new Vector2(-KeyHintReserveWidth, -(slotCaptionFontSize + 7f));
+
             }
             else
             {
@@ -822,6 +930,8 @@ namespace Ring.UI
             view.labels.Add(label);
             view.cooldownLabels.Add(null);
             view.cooldownMasks.Add(null);
+            view.keyHints.Add(null);
+            view.keyHintChips.Add(null);
             slot.gameObject.SetActive(false);
         }
 
@@ -971,6 +1081,587 @@ namespace Ring.UI
             {
                 mask.sprite = HudSprites.RoundedFill(w, h, Mathf.RoundToInt(Mathf.Min(cornerRadius, h * 0.4f)));
             }
+        }
+
+        // ---------- 按键提示 ----------
+
+        /// <summary>槽位 → 玩家可绑定的动作。特质是被动、没有按键，返回 null。</summary>
+        private static InputActionId? ActionForSlot(AbilitySlot slot)
+        {
+            switch (slot)
+            {
+                case AbilitySlot.BasicAttack: return InputActionId.Attack;
+                case AbilitySlot.Id: return InputActionId.Skill1;
+                case AbilitySlot.Ego: return InputActionId.Skill2;
+                case AbilitySlot.Superego: return InputActionId.Skill3;
+                default: return null;
+            }
+        }
+
+        /// <summary>某一槽的按键文案（不依赖场景，<see cref="BattleHudBuilder"/> 补建格子时也用这个）。</summary>
+        public static string KeyHintFor(int slotIndex)
+        {
+            if (slotIndex < 0 || slotIndex >= AbilitySlots.Count)
+            {
+                return string.Empty;
+            }
+
+            InputActionId? action = ActionForSlot(AbilitySlots.All[slotIndex]);
+            return action.HasValue ? DescribeActionKeys(action.Value) : PassiveSlotHint;
+        }
+
+        /// <summary>特质格子的固定说明（被动没有键位）。</summary>
+        private const string PassiveSlotHint = "被动";
+
+        /// <summary>
+        /// 读当前键位表，把某个动作绑定的键拼成一行。
+        /// 优先取 <see cref="GameInput.Instance.Bindings"/>（已套用玩家改键），没有实例时退回
+        /// 设计期 <see cref="InputSettings"/> 的默认表，再不济用代码里的文档默认值。
+        /// </summary>
+        private static string DescribeActionKeys(InputActionId action)
+        {
+            var keys = new List<string>(2);
+            InputBindingTable table = ResolveBindingTable();
+
+            if (table != null)
+            {
+                foreach (InputKey key in table.EnumerateKeys(action))
+                {
+                    keys.Add(ShortKeyName(key));
+                }
+            }
+
+            return keys.Count == 0 ? "未绑定" : string.Join(" / ", keys);
+        }
+
+        private static InputBindingTable ResolveBindingTable()
+        {
+            GameInput input = GameInput.Instance;
+            if (input != null && input.Bindings != null)
+            {
+                return input.Bindings;
+            }
+
+            if (input != null && input.Settings != null)
+            {
+                return input.Settings.CreateTable();
+            }
+
+            // 没有输入系统实例时（只在编辑器或 UI 预览里可能发生）给一份文档默认表，
+            // 至少能显示「空格 / 鼠标左键」这种默认提示，而不是空白。
+            return new InputBindingTable();
+        }
+
+        /// <summary>
+        /// 按键缩写：`鼠标左键` 这类太长的在 148 宽的格子里放不下，统一压成 `左键`；
+        /// 其余（空格、1、Esc、Tab、Shift）直接沿用 <see cref="InputKeyCatalog"/> 的显示名。
+        /// </summary>
+        public static string ShortKeyName(InputKey key)
+        {
+            switch (key)
+            {
+                case InputKey.MouseLeft: return "左键";
+                case InputKey.MouseRight: return "右键";
+                case InputKey.MouseMiddle: return "中键";
+                case InputKey.None: return "未绑定";
+            }
+
+            return InputKeyCatalog.ToDisplayName(key);
+        }
+
+        /// <summary>
+        /// 确保每格都有「白底 + 黑字」的按键提示角标。
+        ///
+        /// 三条路径：
+        /// 1. 格子里完全没有 KeyHint → 按 <see cref="buildKeyHintIfMissing"/> 补建（右下角角标 + 黑字）；
+        /// 2. 手搭的是「白底 Image + 子 Text」→ 沿用，只校正尺寸、颜色与层级；
+        /// 3. 手搭的是「旧版纯 Text」（铺满整格 / 居中）→ 补一块白底并**强制搬到右下角**。
+        ///
+        /// 第 3 条是关键：旧版 KeyHint 是铺满整格的 LowerCenter 文字，若照抄它的矩形，
+        /// 白底就会落在格子正中间、压在人设名上。所以这里一律按「右下角 + 内缩」重新摆位，
+        /// 与 <see cref="BuildKeyHint"/> 完全同口径。
+        /// </summary>
+        private void EnsureKeyHintWidgets(SlotRowView view)
+        {
+            while (view.keyHints.Count < view.frames.Count)
+            {
+                view.keyHints.Add(null);
+            }
+
+            while (view.keyHintChips.Count < view.keyHints.Count)
+            {
+                view.keyHintChips.Add(null);
+            }
+
+            for (int i = 0; i < view.frames.Count; i++)
+            {
+                if (view.keyHints[i] == null && buildKeyHintIfMissing)
+                {
+                    BuildKeyHint(view, i);
+                }
+
+                Text hint = view.keyHints[i];
+                if (hint == null)
+                {
+                    continue;
+                }
+
+                hint.raycastTarget = false;
+                hint.alignment = TextAnchor.MiddleCenter;
+                hint.horizontalOverflow = HorizontalWrapMode.Overflow;
+                hint.verticalOverflow = VerticalWrapMode.Overflow;
+
+                // 字号不在这里设：由 PinKeyHintToBottom 按槽格真实高度统一推导，
+                // 否则场景里存着的旧值 11 会把字压成一个点。
+                // 颜色一律走 Resolved*：场景里存的旧淡色在白底上读不出来。
+                hint.color = ResolvedKeyHintTextColor;
+
+                // 白底黑字不需要描边：深色描边会把黑字糊成一团。
+                RemoveRedundantOutline(hint);
+
+                Image chip = view.keyHintChips[i];
+                if (chip == null)
+                {
+                    chip = EnsureKeyHintBackdrop(view, i, hint);
+                    view.keyHintChips[i] = chip;
+                }
+
+                // 兜底：无论走哪条路径，都让文字与白底贴在格子右下角（幂等，重复调用结果一致）。
+                if (chip != null)
+                {
+                    chip.transform.SetAsLastSibling();
+                    hint.transform.SetAsLastSibling();
+                    PinKeyHintToBottom(view, i, chip, hint);
+                }
+            }
+        }
+
+        /// <summary>
+        /// 把「白底 + 文字」这一对钉到槽格**右下角**：白底是长方形小角标，文字铺满它。
+        /// 槽格只有 148×32 时，纵向塞不下「人设名 + 键位」两行，所以键位走角标方案，
+        /// 人设名靠左让位（由 <see cref="ReserveRightForKeyHint"/> 按实际角标宽度收紧）。
+        /// </summary>
+        private void PinKeyHintToBottom(SlotRowView view, int index, Image chip, Text hint)
+        {
+            RectTransform slot = SlotRect(view, index);
+            if (slot == null || chip == null)
+            {
+                return;
+            }
+
+            RectTransform rect = chip.rectTransform;
+
+            // 白底若还不是文字的父级（旧版手搭是兄弟关系），把文字挪进白底，保证一起动。
+            if (hint != null && hint.transform.parent != rect)
+            {
+                hint.transform.SetParent(rect, false);
+            }
+
+            float height = KeyHintHeightFor(slot);
+            int fontSize = KeyHintFontFor(height);
+            string content = hint != null ? hint.text : string.Empty;
+            float width = KeyHintWidthFor(content, fontSize);
+
+            // 锚在右下角、以右下角为轴，向格子内侧内缩。
+            rect.anchorMin = new Vector2(1f, 0f);
+            rect.anchorMax = new Vector2(1f, 0f);
+            rect.pivot = new Vector2(1f, 0f);
+            rect.anchoredPosition = new Vector2(-KeyHintChipInset, KeyHintChipInset);
+            rect.sizeDelta = new Vector2(width, height);
+
+            if (hint != null)
+            {
+                // 字号必须与角标同口径：场景里 slotKeyFontSize 被存成 11，直接沿用会缩成一个小点。
+                if (hint.fontSize != fontSize)
+                {
+                    hint.fontSize = fontSize;
+                }
+
+                hint.resizeTextForBestFit = false;
+                UiBuilder.Stretch(hint.rectTransform);
+            }
+        }
+
+        /// <summary>按键提示底块距格子右 / 下边缘的内缩（与角标内缩同源）。</summary>
+        private const float KeyHintBottomInset = KeyHintChipInset;
+
+        /// <summary>
+        /// 按槽格真实高度算出角标高度：格子矮（32 高）时角标也不能超过格子内高，
+        /// 否则会戳出边界。取「格子高度 − 上下内缩」，并夹在 14~18 之间。
+        /// </summary>
+        private static float KeyHintHeightFor(RectTransform slot)
+        {
+            float slotHeight = slot != null ? slot.rect.height : 0f;
+            if (slotHeight <= 1f)
+            {
+                return KeyHintChipHeight;
+            }
+
+            return Mathf.Clamp(slotHeight - (KeyHintChipInset * 2f), 14f, KeyHintChipHeight);
+        }
+
+        /// <summary>
+        /// 按角标高度算出可读字号：高度扣掉 2 像素留白后的 0.82 倍，夹在 11~14。
+        /// 18 高的角标得到 13 号字。
+        /// </summary>
+        private static int KeyHintFontFor(float chipHeight)
+        {
+            int fit = Mathf.RoundToInt((chipHeight - 2f) * 0.82f);
+            return Mathf.Clamp(fit, 11, 14);
+        }
+
+        /// <summary>
+        /// 按文案算出角标宽度：文字宽度 + 左右内边距，夹在 20~52 之间。
+        /// 这样「1」是个窄条、「未绑定」是个宽条，都不会撑破 148 宽的格子。
+        /// </summary>
+        private static float KeyHintWidthFor(string content, int fontSize)
+        {
+            float text = MeasureKeyText(content, fontSize);
+            return Mathf.Clamp(text + (KeyHintTextPadding * 2f), KeyHintChipMinWidth, KeyHintChipMaxWidth);
+        }
+
+        /// <summary>人设名右侧要给角标让出的宽度上限（最宽角标 + 右内缩 + 间隙）。</summary>
+        private const float KeyHintReserveWidth = KeyHintChipMaxWidth + KeyHintChipInset + 2f;
+
+        /// <summary>低于这个字号的按键提示在实际画面里基本认不出（1920 参考分辨率再缩放一次只剩几像素）。</summary>
+        private const int MinReadableKeyFontSize = 11;
+
+        /// <summary>
+        /// 去掉按键提示上多余的描边：白底黑字已经够对比，深色描边只会让字变脏。
+        /// 手搭时可能顺手挂了 Outline / Shadow，这里只在「描边色也很深」时移除。
+        /// </summary>
+        private static void RemoveRedundantOutline(Text hint)
+        {
+            Outline outline = hint.GetComponent<Outline>();
+            if (outline != null && outline.effectColor.a > 0.5f && outline.effectColor.grayscale < 0.35f)
+            {
+                Object.Destroy(outline);
+            }
+
+            Shadow shadow = hint.GetComponent<Shadow>();
+            if (shadow != null && shadow.effectColor.a > 0.5f && shadow.effectColor.grayscale < 0.35f)
+            {
+                Object.Destroy(shadow);
+            }
+        }
+
+        /// <summary>
+        /// 给「手搭时只有 Text、没有白底」的按键提示补一块底。
+        /// 底块挂在槽格下（不是文字的原父级），位置由 <see cref="PinKeyHintToBottom"/> 统一钉到右下角；
+        /// 这里只负责建出来并给初始尺寸，不复制旧文字的矩形（那正是白底跑到中间的原因）。
+        /// </summary>
+        private Image EnsureKeyHintBackdrop(SlotRowView view, int index, Text hint)
+        {
+            RectTransform slot = SlotRect(view, index);
+            if (slot == null)
+            {
+                return null;
+            }
+
+            float height = KeyHintHeightFor(slot);
+            int fontSize = KeyHintFontFor(height);
+            float width = KeyHintWidthFor(hint != null ? hint.text : string.Empty, fontSize);
+
+            RectTransform rect = UiBuilder.CreateRect(slot, KeyHintName);
+            rect.anchorMin = new Vector2(1f, 0f);
+            rect.anchorMax = new Vector2(1f, 0f);
+            rect.pivot = new Vector2(1f, 0f);
+            rect.anchoredPosition = new Vector2(-KeyHintChipInset, KeyHintChipInset);
+            rect.sizeDelta = new Vector2(width, height);
+
+            var image = rect.gameObject.AddComponent<Image>();
+            image.color = keyHintChipColor;
+            image.raycastTarget = false;
+            image.type = Image.Type.Simple;
+            image.sprite = HudSprites.RoundedFill(
+                Mathf.Max(2, Mathf.RoundToInt(width)),
+                Mathf.Max(2, Mathf.RoundToInt(height)),
+                Mathf.RoundToInt(Mathf.Min(width, height) * 0.5f));
+
+            // 文字挪进白底（PinKeyHintToBottom 也会兜一次），保证两者一起贴角、一起缩。
+            if (hint != null && hint.transform.parent != rect)
+            {
+                hint.transform.SetParent(rect, false);
+                UiBuilder.Stretch(hint.rectTransform);
+            }
+
+            return image;
+        }
+
+        /// <summary>找某个按键提示所属的槽格底色 Image（用于判断父级是不是槽格本体）。</summary>
+        private Image SlotOf(Text hint)
+        {
+            for (int i = 0; i < playerRow.keyHints.Count; i++)
+            {
+                if (playerRow.keyHints[i] == hint)
+                {
+                    return i < playerRow.frames.Count ? playerRow.frames[i] : null;
+                }
+            }
+
+            for (int i = 0; i < opponentRow.keyHints.Count; i++)
+            {
+                if (opponentRow.keyHints[i] == hint)
+                {
+                    return i < opponentRow.frames.Count ? opponentRow.frames[i] : null;
+                }
+            }
+
+            return null;
+        }
+
+        /// <summary>
+        /// 补建一格的按键提示：贴槽格右下角的小方块角标，白底 + 黑字。
+        /// 槽格只有 148×32 时放不下「人设名 + 键位」两行，所以键位走角标，人设名靠左让位。
+        /// </summary>
+        private void BuildKeyHint(SlotRowView view, int index)
+        {
+            RectTransform slot = SlotRect(view, index);
+            if (slot == null)
+            {
+                return;
+            }
+
+            float height = KeyHintHeightFor(slot);
+            int fontSize = KeyHintFontFor(height);
+            string content = KeyHintFor(index);
+            float width = KeyHintWidthFor(content, fontSize);
+
+            RectTransform rect = UiBuilder.CreateRect(slot, KeyHintName);
+            rect.anchorMin = new Vector2(1f, 0f);
+            rect.anchorMax = new Vector2(1f, 0f);
+            rect.pivot = new Vector2(1f, 0f);
+            rect.anchoredPosition = new Vector2(-KeyHintChipInset, KeyHintChipInset);
+            rect.sizeDelta = new Vector2(width, height);
+
+            var chip = rect.gameObject.AddComponent<Image>();
+            chip.color = keyHintChipColor;
+            chip.raycastTarget = false;
+            chip.type = Image.Type.Simple;
+            chip.sprite = HudSprites.RoundedFill(
+                Mathf.Max(2, Mathf.RoundToInt(width)),
+                Mathf.Max(2, Mathf.RoundToInt(height)),
+                Mathf.RoundToInt(Mathf.Min(width, height) * 0.5f));
+
+            RectTransform textRect = UiBuilder.CreateRect(rect, KeyHintTextName);
+            UiBuilder.Stretch(textRect);
+
+            Text text = textRect.gameObject.AddComponent<Text>();
+            text.text = content;
+            text.font = UiBuilder.GetFont();
+            text.fontSize = fontSize;
+            text.color = slotKeyHintColor;
+            text.alignment = TextAnchor.MiddleCenter;
+            text.horizontalOverflow = HorizontalWrapMode.Overflow;
+            text.verticalOverflow = VerticalWrapMode.Overflow;
+            text.raycastTarget = false;
+
+            view.keyHintChips[index] = chip;
+            view.keyHints[index] = text;
+        }
+
+        /// <summary>按键提示的文字子物体名（白底块下的那一层）。</summary>
+        private const string KeyHintTextName = "KeyText";
+
+        /// <summary>
+        /// 角标外观收尾：尺寸已由 <see cref="PinKeyHintToBottom"/> 按文案算好，
+        /// 这里只按当前宽高重新生成圆角贴图，让角标始终是圆角矩形而不是拉伸变形的图。
+        /// </summary>
+        private void FitKeyHintChip(Image chip, Text hint, string content)
+        {
+            if (chip == null)
+            {
+                return;
+            }
+
+            if (!autoGenerateSprites)
+            {
+                return;
+            }
+
+            Vector2 size = chip.rectTransform.sizeDelta;
+            int w = Mathf.Max(2, Mathf.RoundToInt(size.x));
+            int h = Mathf.Max(2, Mathf.RoundToInt(size.y));
+            if (chip.sprite == null || HudSprites.IsGenerated(chip.sprite))
+            {
+                chip.sprite = HudSprites.RoundedFill(w, h, Mathf.RoundToInt(Mathf.Min(w, h) * 0.5f));
+            }
+        }
+
+        /// <summary>估算一段键位文案在给定字号下的像素宽度：中文按整字宽，英文/数字按 0.62 字宽。</summary>
+        private static float MeasureKeyText(string content, int fontSize)
+        {
+            if (string.IsNullOrEmpty(content))
+            {
+                return 0f;
+            }
+
+            float width = 0f;
+            for (int i = 0; i < content.Length; i++)
+            {
+                width += content[i] > 0x7f ? fontSize : fontSize * 0.62f;
+            }
+
+            return width;
+        }
+
+        /// <summary>
+        /// 刷新两侧所有格子的按键提示。
+        ///
+        /// 文案（签名）变了才重写字；但**布局校准每帧都要跑**——首帧时槽格可能还没完成布局
+        /// （rect.height 为 0），若只在签名变化时钉一次，角标尺寸会永远停在错误值上。
+        /// 校准本身幂等（值不变就不写），不会引起抖动。
+        /// </summary>
+        private void RefreshKeyHints()
+        {
+            if (!showSlotKeyHints)
+            {
+                return;
+            }
+
+            string signature = BuildKeyHintSignature();
+            bool textChanged = signature != keyHintSignature;
+            if (textChanged)
+            {
+                keyHintSignature = signature;
+            }
+
+            ApplyKeyHints(playerRow, true, textChanged);
+            ApplyKeyHints(opponentRow, false, textChanged);
+        }
+
+        /// <summary>五个槽的按键文案拼成的指纹（改键后自动变化）。</summary>
+        private static string BuildKeyHintSignature()
+        {
+            var builder = new StringBuilder(64);
+            for (int i = 0; i < AbilitySlots.Count; i++)
+            {
+                builder.Append(KeyHintFor(i)).Append('|');
+            }
+
+            return builder.ToString();
+        }
+
+        /// <summary>
+        /// 把五个槽的按键提示写进格子。空格子（还没拿到这张牌）用更淡的颜色，
+        /// 但只要格子在显示，提示就保留——玩家能提前知道「拿到之后按哪个键」。
+        /// </summary>
+        /// <param name="textChanged">文案是否变化。变了才重写文字与颜色，其余每帧只做幂等的布局校准。</param>
+        private void ApplyKeyHints(SlotRowView view, bool playerSide, bool textChanged)
+        {
+            int count = Mathf.Min(view.keyHints.Count, AbilitySlots.Count);
+            for (int i = 0; i < count; i++)
+            {
+                Text hint = view.keyHints[i];
+                if (hint == null)
+                {
+                    continue;
+                }
+
+                if (hint.gameObject.activeSelf != showSlotKeyHints)
+                {
+                    hint.gameObject.SetActive(showSlotKeyHints);
+                }
+
+                AbilitySlot slot = AbilitySlots.All[i];
+                bool hasKey = ActionForSlot(slot).HasValue;
+                string content = KeyHintFor(i);
+
+                // 特质永远是被动；其余槽在「这一格还没牌」时用淡色，避免看着像已可用。
+                bool filled = playerSide ? IsSlotFilled(player, slot) : IsSlotFilled(opponent, slot);
+                bool dim = hasKey && !filled;
+
+                if (textChanged)
+                {
+                    hint.text = content;
+                    hint.color = dim ? ResolvedEmptyKeyHintTextColor : ResolvedKeyHintTextColor;
+                }
+
+                Image chip = i < view.keyHintChips.Count ? view.keyHintChips[i] : null;
+                if (chip != null)
+                {
+                    chip.color = dim ? emptyKeyHintChipColor : keyHintChipColor;
+
+                    // 每帧都重新钉一次位置与尺寸（幂等）：首帧槽格可能还没布局完，
+                    // 之后容器尺寸变化（分辨率、布局组重排）也要能跟上。
+                    PinKeyHintToBottom(view, i, chip, hint);
+                    FitKeyHintChip(chip, hint, content);
+
+                    // 角标占右下角，人设名要在右侧让出这块宽度，否则会被压住。
+                    ReserveRightForKeyHint(view, i, chip.rectTransform.sizeDelta.x);
+                }
+            }
+        }
+
+        /// <summary>
+        /// 让人设名在右侧让出角标的位置：把 label 的右边界收到「角标左边」。
+        ///
+        /// 这里以**槽格宽度**为基准算绝对位置，而不是在 label 现有 offsetMax 上叠加，
+        /// 所以反复调用结果恒定（幂等）；角标变宽/变窄时也能正确跟随。
+        /// 只处理「横向铺满」的 label（手搭的单行式就是这个形态），两行式由 CreateSlotChip 负责。
+        /// </summary>
+        private void ReserveRightForKeyHint(SlotRowView view, int index, float chipWidth)
+        {
+            if (index < 0 || index >= view.labels.Count)
+            {
+                return;
+            }
+
+            Text label = view.labels[index];
+            RectTransform slot = SlotRect(view, index);
+            if (label == null || slot == null)
+            {
+                return;
+            }
+
+            RectTransform labelRect = label.rectTransform;
+
+            // 只处理「横向铺满」的 label。
+            bool stretched = Mathf.Abs(labelRect.anchorMin.x) < 0.01f
+                             && Mathf.Abs(labelRect.anchorMax.x - 1f) < 0.01f;
+            if (!stretched)
+            {
+                return;
+            }
+
+            // 角标左边到槽格右边的距离 = 内缩 + 角标宽；label 右边再留 3 像素间隙。
+            float reserved = chipWidth + KeyHintChipInset + 3f;
+
+            // 目标 offsetMax.x 恒为 -reserved（不叠加），只在值有变化时才写，避免每帧 SetLayoutDirty。
+            if (!Mathf.Approximately(labelRect.offsetMax.x, -reserved))
+            {
+                labelRect.offsetMax = new Vector2(-reserved, labelRect.offsetMax.y);
+            }
+
+            // 手搭的 Label 是居中（MiddleCenter）对齐：收窄后文字仍在剩余区域居中，
+            // 视觉重心偏右、紧贴角标，看着像被压住。角标存在时统一改左对齐，文字自然远离右侧。
+            if (label.alignment != TextAnchor.MiddleLeft)
+            {
+                label.alignment = TextAnchor.MiddleLeft;
+                labelRect.offsetMin = new Vector2(6f, labelRect.offsetMin.y);
+            }
+
+            if (debugKeyHintLayout)
+            {
+                Debug.Log(string.Format(
+                    "[HUD][KeyHint] {0}[{1}] slot={2:F0}x{3:F0} chipW={4:F1} reserved={5:F1} "
+                    + "labelOffsetMax={6} labelRectW={7:F1}",
+                    view.row != null ? view.row.name : "?", index,
+                    slot.rect.width, slot.rect.height, chipWidth, reserved,
+                    labelRect.offsetMax, labelRect.rect.width), this);
+            }
+        }
+
+        private static bool IsSlotFilled(CharacterInstance character, AbilitySlot slot)
+        {
+            if (character == null || character.Loadout == null)
+            {
+                return false;
+            }
+
+            AbilityCard card;
+            int extra;
+            return TryGetDisplayCard(character.Loadout, slot, out card, out extra);
         }
 
         /// <summary>某一格的根 RectTransform（优先用底色 Image，没有就用文字所在的那一层）。</summary>
@@ -1327,6 +2018,7 @@ namespace Ring.UI
 
             RefreshCooldowns(playerRow, player);
             RefreshCooldowns(opponentRow, opponent);
+            RefreshKeyHints();
 
             MatchState state = gameFlow != null ? gameFlow.State : MatchState.MainMenu;
             bool elimination = state == MatchState.Elimination;

@@ -30,6 +30,7 @@ namespace Ring.Characters
         private static bool spritesLoaded;
 
         private CharacterInstance owner;
+        private GameObject activeSlash;
         private int ownerId = -1;
         private int opponentId = -1;
         private float radius = 2.5f;
@@ -151,6 +152,14 @@ namespace Ring.Characters
             // 剑在角色前面（玩家 10 / 敌人 5），领域环在角色后面。
             renderer.sortingOrder = 12;
             return renderer;
+        }
+
+        private void OnDestroy()
+        {
+            // 领域先于剑光协程被销毁时（寿命到点 / 角色退场），剑光不会自己收尾。
+            StopAllCoroutines();
+            if (activeSlash != null) Destroy(activeSlash);
+            activeSlash = null;
         }
 
         private void Update()
@@ -379,10 +388,14 @@ namespace Ring.Characters
             }
 
             GameObject go = new GameObject("FullScreenSwordAura");
+            // 挂到领域根节点下：领域被销毁（寿命结束 / 角色阵亡清理）时剑气一起走，
+            // 否则协程被中断会让这条全屏剑光永久留在场上。
+            go.transform.SetParent(transform, false);
             Vector3 center = camera != null
                 ? new Vector3(camera.transform.position.x, transform.position.y + 0.78f, 0f)
                 : transform.position + new Vector3(0f, 0.85f, 0f);
             go.transform.position = center;
+            activeSlash = go;
             // 素材是横向墨痕：等比缩放到略宽于镜头，保持原画比例，不要压扁。
             float width = sprite.bounds.size.x;
             float scale = cameraWidth * 1.08f / Mathf.Max(0.01f, width);
@@ -412,6 +425,7 @@ namespace Ring.Characters
 
             if (go != null)
             {
+                if (ReferenceEquals(activeSlash, go)) activeSlash = null;
                 Destroy(go);
             }
         }

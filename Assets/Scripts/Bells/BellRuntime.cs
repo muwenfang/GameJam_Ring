@@ -247,12 +247,35 @@ namespace Ring.Bells
         /// </summary>
         public BellResult NotifyDeath(int deadParticipantId)
         {
+            return NotifyDeath(deadParticipantId, -1, -1);
+        }
+
+        /// <summary>
+        /// 12-05：击杀奖励选「追踪」时，把追踪登记并进这一次死亡钟声。
+        /// 钟声一响，追踪者与被追踪者就会被配进同一场地，不再额外多敲一次钟。
+        /// trackerId / trackedId 传 -1 表示本次不建立追踪。
+        /// </summary>
+        public BellResult NotifyDeath(int deadParticipantId, int trackerId, int trackedId)
+        {
             IBellParticipant dead = Registry.Get(deadParticipantId);
             if (dead == null)
             {
                 return BellResult.CreateNotExecuted(
                     BellKind.Position, BellTrigger.Death, Phase, SequenceNumber + 1,
                     "找不到 ID 为 " + deadParticipantId + " 的参与者。");
+            }
+
+            bool trackingStarted = false;
+            if (trackerId >= 0 && trackedId >= 0 && trackerId != trackedId
+                && trackerId != deadParticipantId && trackedId != deadParticipantId)
+            {
+                IBellParticipant tracker = Registry.Get(trackerId);
+                IBellParticipant tracked = Registry.Get(trackedId);
+                if (tracker != null && tracked != null && tracker.IsInPlay && tracked.IsInPlay)
+                {
+                    int duration = Phase == BellPhase.Elimination ? 1 : Rules.TrackingDurationBells;
+                    trackingStarted = Tracking.BeginTracking(trackerId, trackedId, duration);
+                }
             }
 
             dead.IsAlive = false;
@@ -275,6 +298,11 @@ namespace Ring.Bells
             }
 
             BellResult result = Ring(BellKind.Position, BellTrigger.Death);
+            if (trackingStarted)
+            {
+                result.AddNote("B6/B7 追踪生效：本次及之后的位置钟声，追踪者与被追踪者必定在同一场地。");
+            }
+
             result.AddNote(phaseNote);
             return result;
         }

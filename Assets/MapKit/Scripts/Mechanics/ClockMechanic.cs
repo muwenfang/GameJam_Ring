@@ -21,14 +21,35 @@ namespace MapKitTest
         int bellCount;
         string lastEvent = "-";
 
+        MapKitConfig clockCfg;
+        Coroutine bellLoop;
+
+        void OnEnable()
+        {
+            // 重新展示本图时 SetActive(true) 只触发 OnEnable：把被掐掉的钟声循环接回来（幂等）。
+            if (clockCfg != null && bellLoop == null && isActiveAndEnabled)
+            {
+                bellLoop = StartCoroutine(BellLoop(clockCfg));
+            }
+        }
+
+        void OnDisable()
+        {
+            if (bellLoop != null)
+            {
+                StopCoroutine(bellLoop);
+                bellLoop = null;
+            }
+        }
+
         void Start()
         {
             // 从场景已有对象找指针（PROP_时针 / PROP_分针）
             if (hourHand == null) hourHand = transform.Find("PROP_时针");
             if (minuteHand == null) minuteHand = transform.Find("PROP_分针");
-            var cfg = MapKitConfig.Load();
-            if (cfg == null) return;
-            StartCoroutine(BellLoop(cfg));
+            clockCfg = MapKitConfig.Load();
+            if (clockCfg == null) return;
+            bellLoop = StartCoroutine(BellLoop(clockCfg));
         }
 
         void Update()

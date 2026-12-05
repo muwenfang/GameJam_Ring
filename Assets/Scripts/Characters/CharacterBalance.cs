@@ -24,8 +24,8 @@ namespace Ring.Characters
         /// <summary>代码种子默认：速度到移速（格/秒）的换算系数。</summary>
         public const float SpeedToCellsPerSecond = 0.2f;
 
-        /// <summary>玩家专属的伤害倍率：玩家攻击力 +20%（12-03 首版 +10%，12-04 修订为 +20%）。</summary>
-        public const float PlayerOutgoingDamageMultiplier = 1.20f;
+        /// <summary>玩家专属的伤害倍率：玩家攻击力 +40%（12-03 首版 +10%，12-04 修订 +20%，12-05 再 +20%）。</summary>
+        public const float PlayerOutgoingDamageMultiplier = 1.40f;
 
         /// <summary>代码种子默认容差。</summary>
         public const float Tolerance = 0.0005f;

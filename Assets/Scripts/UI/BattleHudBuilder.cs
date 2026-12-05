@@ -44,14 +44,31 @@ namespace Ring.UI
         private const float MapInfoGap = 4f;
 
         /// <summary>
-        /// 单个能力槽格：宽 148、高 58（上行槽位名 13、下行人设名 20）。
+        /// 单个能力槽格：宽 148、高 68（上行槽位名 13、中间人设名 20、最底一行为按键提示 16）。
         /// 5 格 ×148 + 4 ×8 间距 = 772，仍在 796 的槽位行（血条 817）以内；
         /// 112 宽时「蒸汽机械师」这类 5 字人设会顶到格子边缘，所以留出这段余量。
+        ///
+        /// 纵向余量来自槽位框（<see cref="TraitBoxHeight"/> 84 减去上下各 6 的内边距 = 72）与格子 68 之间。
+        /// 格子高 68：上行槽位名 14 + 中间人设名 ≈30（20 号字单行）+ 底部按键提示 20（16 号字）= 64，另留 4 的间隙。
+        ///
+        /// 按键提示为什么是 16 号而不是 11：这份 HUD 按 1920×1080 参考分辨率缩放到实际屏幕，
+        /// 11 号在 1920 显示器上只剩 3~5 像素高，基本认不出；16 号才既压得住、又看得清。
         /// </summary>
         private const float SlotChipWidth = 148f;
-        private const float SlotChipHeight = 58f;
+        private const float SlotChipHeight = 68f;
+        private const float SlotChipBaseHeight = 58f;
         private const int SlotCaptionFontSize = 13;
         private const int SlotValueFontSize = 20;
+        private const int SlotKeyFontSize = 16;
+
+        /// <summary>按键提示角标的高度（贴槽格右下角的小长方块；与 BattleHud.KeyHintChipHeight 同口径）。</summary>
+        private const float SlotKeyHintHeight = 18f;
+
+        /// <summary>角标初始宽度（运行时由 BattleHud 按文案宽度改写）。</summary>
+        private const float SlotKeyHintWidth = 32f;
+
+        /// <summary>角标里的字号：18 高的方块扣掉留白后放 13 号字刚好。</summary>
+        private const int SlotKeyHintFontSize = 13;
 
         /// <summary>中间倒计时那一列的顶边距屏幕顶的距离。</summary>
         private const float CenterTopInset = 8f;
@@ -212,7 +229,10 @@ namespace Ring.UI
             }
         }
 
-        /// <summary>一个两行式槽格：上行槽位名（特质 / 普攻 / 本我 / 自我 / 超我），下行人设名。</summary>
+        /// <summary>
+        /// 一个三行式槽格：上行槽位名（特质 / 普攻 / 本我 / 自我 / 超我），中间人设名，最下行按键提示。
+        /// 按键提示的文案由 <see cref="BattleHud"/> 按玩家当前键位填写（占位放默认键位）。
+        /// </summary>
         private static void BuildSlotChip(RectTransform row, int index)
         {
             RectTransform slot = UiBuilder.CreateRect(row, "Slot_" + index);
@@ -226,7 +246,7 @@ namespace Ring.UI
                 slot, "Caption", AbilitySlots.All[index].ToDisplayName(), SlotCaptionFontSize,
                 new Color(0.80f, 0.84f, 0.90f, 0.55f), TextAnchor.UpperCenter,
                 new Vector2(0f, 1f), new Vector2(1f, 1f), new Vector2(0.5f, 1f),
-                new Vector2(0f, -3f), new Vector2(-6f, SlotCaptionFontSize + 4f));
+                new Vector2(0f, 0f), new Vector2(-6f, SlotCaptionFontSize + 4f));
 
             Text value = CreateText(
                 slot, "Label", "—", SlotValueFontSize,
@@ -234,8 +254,32 @@ namespace Ring.UI
                 Vector2.zero, Vector2.one, new Vector2(0.5f, 0.5f), Vector2.zero, Vector2.zero);
 
             var valueRect = (RectTransform)value.transform;
-            valueRect.offsetMin = new Vector2(3f, 2f);
-            valueRect.offsetMax = new Vector2(-3f, -(SlotCaptionFontSize + 7f));
+            valueRect.offsetMin = new Vector2(3f, 3f);
+            valueRect.offsetMax = new Vector2(-(SlotKeyHintHeight + 6f), -(SlotCaptionFontSize + 4f));
+
+            // 按键提示：白底方块角标 + 黑字，贴槽格右下角。
+            // 槽格只有 148×32 时放不下「人设名 + 键位」两行，所以键位走角标，人设名靠左让位。
+            RectTransform keyChip = CreateRect(
+                slot, "KeyHint",
+                new Vector2(1f, 0f), new Vector2(1f, 0f), new Vector2(1f, 0f),
+                new Vector2(-3f, 3f), new Vector2(SlotKeyHintWidth, SlotKeyHintHeight));
+
+            var keyChipImage = keyChip.gameObject.AddComponent<Image>();
+            keyChipImage.color = new Color(0.97f, 0.98f, 1f, 1f);
+            keyChipImage.raycastTarget = false;
+            keyChipImage.sprite = HudSprites.RoundedFill(
+                Mathf.RoundToInt(SlotKeyHintWidth), Mathf.RoundToInt(SlotKeyHintHeight),
+                Mathf.RoundToInt(SlotKeyHintHeight * 0.5f));
+
+            Text keyHint = CreateText(
+                keyChip, "KeyText", BattleHud.KeyHintFor(index), SlotKeyHintFontSize,
+                new Color(0.06f, 0.07f, 0.09f, 1f), TextAnchor.MiddleCenter,
+                Vector2.zero, Vector2.one, new Vector2(0.5f, 0.5f),
+                Vector2.zero, Vector2.zero,
+                false);
+
+            keyHint.horizontalOverflow = HorizontalWrapMode.Overflow;
+            keyHint.verticalOverflow = VerticalWrapMode.Overflow;
 
             slot.gameObject.SetActive(false);
         }

@@ -55,13 +55,35 @@ namespace MapKitTest
         int batchCount;
         string lastEvent = "-";
 
+        Coroutine ventLoop;
+        bool built;
+
+        void OnEnable()
+        {
+            // 重新展示本图时 SetActive(true) 只触发 OnEnable：把被掐掉的喷发循环接回来（幂等）。
+            if (built && ventLoop == null && isActiveAndEnabled)
+            {
+                ventLoop = StartCoroutine(VentLoop());
+            }
+        }
+
+        void OnDisable()
+        {
+            if (ventLoop != null)
+            {
+                StopCoroutine(ventLoop);
+                ventLoop = null;
+            }
+        }
+
         void Start()
         {
             base.Awake();
             if (cfg == null) return;
             cells = ResolveManholeCells();
             Debug.Log("[机制验证] 蒸汽 井盖数=" + (cells != null ? cells.Length : 0));
-            StartCoroutine(VentLoop());
+            built = true;
+            ventLoop = StartCoroutine(VentLoop());
         }
 
         /// <summary>

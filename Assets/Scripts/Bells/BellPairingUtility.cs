@@ -1,3 +1,4 @@
+using System;
 using System.Collections.Generic;
 
 namespace Ring.Bells
@@ -129,6 +130,108 @@ namespace Ring.Bells
             }
 
             return PairShuffledProtected(ids, random, protectedId, out leftoverId);
+        }
+
+        /// <summary>
+        /// 打乱后两两配对，同时把「强制同场」的两人（追踪者与被追踪者）先配成一对。
+        /// 其余人照常洗牌配对；人数为奇数时落单者从剩下的人里产生，
+        /// 受保护角色（玩家）仍不会被留在轮空位，强制对也不会被拆开。
+        /// </summary>
+        public static IReadOnlyList<BellMatchPair> PairParticipantsProtectedWithTracking(
+            IReadOnlyList<IBellParticipant> participants,
+            IBellRandom random,
+            int protectedId,
+            IReadOnlyList<BellMatchPair> forcedPairs,
+            out int leftoverId)
+        {
+            var ids = new List<int>(participants == null ? 0 : participants.Count);
+            if (participants != null)
+            {
+                for (int i = 0; i < participants.Count; i++)
+                {
+                    ids.Add(participants[i].Id);
+                }
+            }
+
+            return PairIdsProtectedWithTracking(ids, random, protectedId, forcedPairs, out leftoverId);
+        }
+
+        /// <summary>同上，直接接受 ID 列表（离线测试与其它纯逻辑调用用）。</summary>
+        public static IReadOnlyList<BellMatchPair> PairIdsProtectedWithTracking(
+            IReadOnlyList<int> ids,
+            IBellRandom random,
+            int protectedId,
+            IReadOnlyList<BellMatchPair> forcedPairs,
+            out int leftoverId)
+        {
+            var remaining = new List<int>(ids == null ? 0 : ids.Count);
+            if (ids != null)
+            {
+                remaining.AddRange(ids);
+            }
+
+            var pairs = new List<BellMatchPair>(remaining.Count / 2 + 1);
+            TakeForcedPairs(remaining, forcedPairs, pairs);
+
+            if (random != null)
+            {
+                random.Shuffle(remaining);
+            }
+
+            leftoverId = FindLeftoverId(remaining);
+
+            // 与 PairShuffledProtected 相同的轮空保护：玩家若被洗到末位，
+            // 与倒数第二位对调，把轮空名额让给别人。
+            if (remaining.Count >= 3 && (remaining.Count % 2) == 1 && protectedId >= 0
+                && remaining[remaining.Count - 1] == protectedId)
+            {
+                int last = remaining.Count - 1;
+                int moved = remaining[last - 1];
+                remaining[last - 1] = remaining[last];
+                remaining[last] = moved;
+                leftoverId = moved;
+            }
+
+            pairs.AddRange(PairInOrder(remaining));
+            return pairs;
+        }
+
+        /// <summary>
+        /// 把强制对从候选名单里取走并形成配对。已在别的强制对里出现过的人会被跳过，
+        /// 避免「A 追 B、B 追 C」时把 B 塞进两组。
+        /// </summary>
+        private static void TakeForcedPairs(
+            List<int> remaining,
+            IReadOnlyList<BellMatchPair> forcedPairs,
+            List<BellMatchPair> pairs)
+        {
+            if (forcedPairs == null)
+            {
+                return;
+            }
+
+            for (int i = 0; i < forcedPairs.Count; i++)
+            {
+                BellMatchPair forced = forcedPairs[i];
+                if (forced == null || forced.FirstId == forced.SecondId)
+                {
+                    continue;
+                }
+
+                int firstIndex = remaining.IndexOf(forced.FirstId);
+                int secondIndex = remaining.IndexOf(forced.SecondId);
+                if (firstIndex < 0 || secondIndex < 0 || firstIndex == secondIndex)
+                {
+                    continue;
+                }
+
+                // 先删较大的下标，才不会被前一次 RemoveAt 挤位。
+                int high = Math.Max(firstIndex, secondIndex);
+                int low = Math.Min(firstIndex, secondIndex);
+                remaining.RemoveAt(high);
+                remaining.RemoveAt(low);
+                pairs.Add(new BellMatchPair(forced.FirstId, forced.SecondId));
+            }
         }
 
         /// <summary>落单的人（人数为奇数时的最后一个）；偶数时为 -1。</summary>

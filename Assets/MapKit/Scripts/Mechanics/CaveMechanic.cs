@@ -14,11 +14,33 @@ namespace MapKitTest
         int waveCount;
         string lastEvent = "-";
 
+        Coroutine rockLoop;
+        bool built;
+
+        void OnEnable()
+        {
+            // 重新展示本图时 SetActive(true) 只触发 OnEnable：把被掐掉的落石循环接回来（幂等）。
+            if (built && rockLoop == null && isActiveAndEnabled)
+            {
+                rockLoop = StartCoroutine(RockLoop());
+            }
+        }
+
+        void OnDisable()
+        {
+            if (rockLoop != null)
+            {
+                StopCoroutine(rockLoop);
+                rockLoop = null;
+            }
+        }
+
         void Start()
         {
             base.Awake();
             if (cfg == null) return;
-            StartCoroutine(RockLoop());
+            built = true;
+            rockLoop = StartCoroutine(RockLoop());
         }
 
         IEnumerator RockLoop()

@@ -57,13 +57,15 @@ namespace Ring.Flow
         /// <summary>12-03 修订：集齐人设后该人设的牌会被锁定，不能再被换走。</summary>
         public bool Locked { get; }
 
-        /// <summary>有牌就能选。12-03 四次修订：面板不再做任何锁定。</summary>
+        /// <summary>
+        /// 有牌就能选。锁定行（已有同人设特质 / 特质已满）选了也不会有变化，置灰。
+        /// </summary>
         public bool Selectable
         {
-            get { return HasCard && Card.IsValid; }
+            get { return HasCard && Card.IsValid && !Locked; }
         }
 
-        /// <summary>行文案：人设 + 简单描述（技能名），如「剑客·本我 突进斩」。</summary>
+        /// <summary>行文案：人设 + 简单描述（技能名），如「剑客·本我 突进斩」。特质行带上捆绑的普攻。</summary>
         public string Describe()
         {
             if (!HasCard)
@@ -80,25 +82,53 @@ namespace Ring.Flow
                     string summary = definition.Description;
                     if (!string.IsNullOrEmpty(summary))
                     {
-                        int cut = summary.IndexOfAny(new[] { '；', '。', ';' });
-                        if (cut > 0)
-                        {
-                            summary = summary.Substring(0, cut);
-                        }
-
-                        if (summary.Length > 20)
-                        {
-                            summary = summary.Substring(0, 20) + "…";
-                        }
-
+                        // 展示完整技能描述（不再截断成 20 字 + 省略号），换行由面板自动缩放处理。
+                        summary = summary.Replace("\r", " ").Replace("\n", " ").Trim();
                         display += " — " + summary;
                     }
 
-                    return display;
+                    return display + BundleSuffix();
                 }
             }
 
-            return Slot.ToDisplayName() + "：" + Card.ToDisplayName();
+            return Slot.ToDisplayName() + "：" + Card.ToDisplayName() + BundleSuffix();
+        }
+
+        /// <summary>特质与普攻是一张牌：特质行额外标出会一起换过来的普攻。</summary>
+        private string BundleSuffix()
+        {
+            if (Slot != AbilitySlot.Trait)
+            {
+                return string.Empty;
+            }
+
+            AbilityDefinition basic = AbilityCatalog.Get(Card.Persona, AbilitySlot.BasicAttack);
+            string name = basic != null && !string.IsNullOrEmpty(basic.AbilityName)
+                ? basic.AbilityName
+                : "普攻";
+            return "　＋普攻：" + name;
+        }
+    }
+
+    /// <summary>追踪页面的一个候选目标：对方当前持有的特质与技能。</summary>
+    public readonly struct KillRewardTrackTarget
+    {
+        public KillRewardTrackTarget(int id, string name, IReadOnlyList<AbilityCard> cards)
+        {
+            Id = id;
+            Name = name;
+            Cards = cards ?? System.Array.Empty<AbilityCard>();
+        }
+
+        public int Id { get; }
+
+        public string Name { get; }
+
+        public IReadOnlyList<AbilityCard> Cards { get; }
+
+        public bool IsValid
+        {
+            get { return Id >= 0 && !string.IsNullOrEmpty(Name); }
         }
     }
 
@@ -191,6 +221,28 @@ namespace Ring.Flow
                 }
 
                 return false;
+            }
+        }
+
+        /// <summary>追踪页面的候选目标（除去击杀者本人，且遵循 B7 的追踪双方排除）。</summary>
+        public IReadOnlyList<KillRewardTrackTarget> TrackTargets
+        {
+            get { return trackTargets; }
+        }
+
+        public bool HasTrackTarget
+        {
+            get { return trackTargets.Count > 0; }
+        }
+
+        /// <summary>玩家在追踪页面选中的目标；-1 表示未选。</summary>
+        public int TrackTargetId { get; internal set; } = -1;
+
+        public void AddTrackTarget(KillRewardTrackTarget target)
+        {
+            if (target.IsValid)
+            {
+                trackTargets.Add(target);
             }
         }
 
@@ -340,6 +392,7 @@ namespace Ring.Flow
         }
 
         private readonly List<KillRewardCard> cards = new List<KillRewardCard>(AbilitySlots.Count);
+        private readonly List<KillRewardTrackTarget> trackTargets = new List<KillRewardTrackTarget>(4);
     }
 
     /// <summary>
@@ -497,6 +550,30 @@ namespace Ring.Flow
         public void ChooseHeal()
         {
             Choose(KillRewardChoice.HealInstead);
+        }
+
+        /// <summary>追踪页面：追踪选中的那个人；目标必须在候选列表里。</summary>
+        public void ChooseTrack(int targetId)
+        {
+            KillRewardOffer current = Current;
+            if (current == null)
+            {
+                return;
+            }
+
+            for (int i = 0; i < current.TrackTargets.Count; i++)
+            {
+                if (current.TrackTargets[i].Id != targetId)
+                {
+                    continue;
+                }
+
+                current.TrackTargetId = targetId;
+                Resolve(current, KillRewardChoice.TrackTarget);
+                return;
+            }
+
+            Debug.LogWarning("[奖励] 追踪目标不在候选列表里：" + targetId, this);
         }
 
         /// <summary>按默认项直接结算（做「确定 / 跳过」按钮用）。</summary>

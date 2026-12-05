@@ -40,6 +40,12 @@ namespace Ring.Combat
         /// <summary>钟表师的折返时钟飞刃视觉。</summary>
         public bool ClockBladeVisual;
 
+        /// <summary>
+        /// 蒸汽机械师的蒸汽铳弹丸视觉。贴图由 ProjectileView 在运行时程序化生成
+        /// （项目里没有弹丸素材），因此这个开关只表示「画成黄铜弹丸」。
+        /// </summary>
+        public bool SteamPelletVisual;
+
         public CombatStatusSpec[] BuildStatuses()
         {
             var statuses = new List<CombatStatusSpec>(3);
@@ -341,7 +347,8 @@ namespace Ring.Combat
                 VisualSize = source.VisualSize,
                 Slot = source.Slot,
                 ArrowVisual = source.ArrowVisual,
-                ClockBladeVisual = source.ClockBladeVisual
+                ClockBladeVisual = source.ClockBladeVisual,
+                SteamPelletVisual = source.SteamPelletVisual
             };
         }
 

@@ -44,13 +44,41 @@ namespace Ring.Bells
             var result = CreateResult(context);
 
             // 第一步：两两分组。玩家不会被配对保护丢到轮空位，被换下的人才是轮空。
+            // B7 追踪：追踪者与被追踪者必须落在同一个场地，先把他们配成一对再洗其余人。
+            var candidateIds = new List<int>(targets.Count);
+            for (int i = 0; i < targets.Count; i++)
+            {
+                candidateIds.Add(targets[i].Id);
+            }
+
+            var trackedPairs = new List<BellMatchPair>(2);
+            CollectTrackingPairs(context, candidateIds, trackedPairs);
+
             int leftoverId;
-            IReadOnlyList<BellMatchPair> pairs = BellPairingUtility.PairParticipantsProtected(
-                targets, context.Random, context.PlayerId, out leftoverId);
+            IReadOnlyList<BellMatchPair> pairs = trackedPairs.Count > 0
+                ? BellPairingUtility.PairParticipantsProtectedWithTracking(
+                    targets, context.Random, context.PlayerId, trackedPairs, out leftoverId)
+                : BellPairingUtility.PairParticipantsProtected(
+                    targets, context.Random, context.PlayerId, out leftoverId);
             for (int i = 0; i < pairs.Count; i++)
             {
                 result.AddPair(pairs[i].FirstId, pairs[i].SecondId);
                 result.Swaps.Add(new BellPositionSwap(pairs[i].FirstId, pairs[i].SecondId));
+            }
+
+            if (trackedPairs.Count > 0)
+            {
+                var labels = new List<string>(trackedPairs.Count);
+                for (int i = 0; i < trackedPairs.Count; i++)
+                {
+                    labels.Add(trackedPairs[i].FirstId + " / " + trackedPairs[i].SecondId);
+                }
+
+                result.AddNote("B7 追踪：追踪双方被安排在同一场地 → " + string.Join("、", labels) + "。");
+            }
+            else if (context.Tracking != null && context.Tracking.Count > 0)
+            {
+                result.AddNote("B7 追踪：追踪双方有一方不参加本次位置配对，暂不保证同场。");
             }
 
             // 第二步：落单者按阶段处理（淘汰制生成复制体，普通阶段轮空）。

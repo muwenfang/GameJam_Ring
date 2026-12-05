@@ -13,11 +13,34 @@ namespace MapKitTest
         int stacks;
         string lastEvent = "-";
 
+        Coroutine buffLoop;
+        bool built;
+
+        void OnEnable()
+        {
+            // 地图被重新展示（位置钟声换回来）时 SetActive(true) 只会触发 OnEnable，不会重跑 Start，
+            // 停掉的协程不会自己复活，这里补一次重启（幂等）。
+            if (built && buffLoop == null && isActiveAndEnabled)
+            {
+                buffLoop = StartCoroutine(BuffLoop());
+            }
+        }
+
+        void OnDisable()
+        {
+            if (buffLoop != null)
+            {
+                StopCoroutine(buffLoop);
+                buffLoop = null;
+            }
+        }
+
         void Start()
         {
             base.Awake();
             if (cfg == null) return;
-            StartCoroutine(BuffLoop());
+            built = true;
+            buffLoop = StartCoroutine(BuffLoop());
         }
 
         IEnumerator BuffLoop()

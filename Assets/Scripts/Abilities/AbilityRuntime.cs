@@ -632,8 +632,14 @@ namespace Ring.Abilities
             bool triggeredCharge = false;
             float knockback = 0f;
 
+            // 特质是「这张普攻的被动」：只有正在用的普攻属于同一个人设时，特质才作用在平A上。
+            // （以前只要手里有蒸汽师特质，哪怕打的是游侠的箭也会击退，看起来像普攻自带击退。）
+            AbilityCard basicCard = default;
+            bool hasBasicCard = loadout != null && loadout.TryGet(AbilitySlot.BasicAttack, out basicCard);
+
             AbilityDefinition rangerTrait;
-            if (TryGetTraitDefinition(PersonaId.Ranger, out rangerTrait))
+            if (hasBasicCard && basicCard.Persona == PersonaId.Ranger
+                && TryGetTraitDefinition(PersonaId.Ranger, out rangerTrait))
             {
                 if (heavyArrowReady)
                 {
@@ -656,7 +662,8 @@ namespace Ring.Abilities
             }
 
             AbilityDefinition mechanicTrait;
-            if (TryGetTraitDefinition(PersonaId.SteamMechanic, out mechanicTrait) && chargeReady)
+            if (hasBasicCard && basicCard.Persona == PersonaId.SteamMechanic
+                && TryGetTraitDefinition(PersonaId.SteamMechanic, out mechanicTrait) && chargeReady)
             {
                 chargeReady = false;
                 knockback = Math.Max(0f, mechanicTrait.KnockbackCells);

@@ -26,6 +26,27 @@ namespace MapKitTest
         int batchCount;
         string lastEvent = "-";
 
+        Coroutine growLoop;
+        bool built;
+
+        void OnEnable()
+        {
+            // 重新展示本图时 SetActive(true) 只触发 OnEnable：把被掐掉的藤蔓循环接回来（幂等）。
+            if (built && growLoop == null && isActiveAndEnabled)
+            {
+                growLoop = StartCoroutine(GrowLoop());
+            }
+        }
+
+        void OnDisable()
+        {
+            if (growLoop != null)
+            {
+                StopCoroutine(growLoop);
+                growLoop = null;
+            }
+        }
+
         void Start()
         {
             base.Awake();
@@ -33,7 +54,8 @@ namespace MapKitTest
             vineMatRuntime = vineMaterial != null ? vineMaterial : (useWindShaderOnVines ? BuildVineMaterial() : null);
             Debug.Log("[机制验证] 层林 动画帧 sprout=" + (sproutFrames != null ? sproutFrames.Length : 0)
                       + " mature=" + (matureFrames != null ? matureFrames.Length : 0));
-            StartCoroutine(GrowLoop());
+            built = true;
+            growLoop = StartCoroutine(GrowLoop());
         }
 
         // 藤蔓用和背景同一个风摇着色器：贴图 43×37，位移按 1 像素对齐，底部几个像素不动

@@ -16,6 +16,9 @@ namespace Ring.Characters
         private const float Ppu = 640f;
         private static readonly Dictionary<string, Sprite> FxSprites = new Dictionary<string, Sprite>();
 
+        // 正在播放的特效根节点。协程被打断时（角色销毁）靠这里兜底回收。
+        private readonly List<Transform> activeFx = new List<Transform>();
+
         [SerializeField] private SpriteRenderer targetRenderer;
 
         [Tooltip("整体缩放。由 CharacterVisualFit 按统一身高反算：钟表师待机 941px / PPU 640 → 0.9373。")]
@@ -128,6 +131,115 @@ namespace Ring.Characters
         /// <summary>「逆时」抵消致死一击时复用回溯表盘特效。</summary>
         public void PlayLethalRewindFx() => ShowEgoClock(0.85f);
 
+        /// <summary>
+        /// 本我「催龄」的区域特效：在角色前方的矩形判定区上铺一层「加速流失」的钟面。
+        ///
+        /// 之前这个技能只有角色播一遍 Id 序列帧（8 帧 @20fps），画面上完全看不出
+        /// 「前方 2×4 格被人加速老化」—— 既不是 Self 也不是弹道，走不到任何光圈分支。
+        /// 现在用现有的 <c>Field_L*</c> 素材拼一块横向矩形领域：边缘断续、刻度环外扩、
+        /// 秒跳闪两次，颜色偏向「岁月侵蚀」的暗金。
+        ///
+        /// 特效根物体挂在角色根节点下（与慢摆领域同一约定），随角色销毁一起消失，
+        /// 不会变成跨局孤儿。
+        /// </summary>
+        /// <param name="offsetX">矩形中心相对角色脚底的横向偏移（世界单位，已含朝向符号）。</param>
+        /// <param name="centerY">矩形中心的离地高度（世界单位）。</param>
+        /// <param name="lengthWorld">沿朝向的长度（世界单位）。</param>
+        /// <param name="widthWorld">垂直朝向的宽度（世界单位）。</param>
+        /// <param name="duration">特效持续时间（秒）。</param>
+        public void PlayAgingField(float offsetX, float centerY, float lengthWorld, float widthWorld,
+            float duration)
+        {
+            StartCoroutine(AgingFieldRoutine(offsetX, centerY, lengthWorld, widthWorld,
+                Mathf.Max(0.3f, duration)));
+        }
+
+        private IEnumerator AgingFieldRoutine(float offsetX, float centerY, float lengthWorld,
+            float widthWorld, float duration)
+        {
+            GameObject field = new GameObject("钟表师_催龄");
+            Transform owner = transform.parent != null ? transform.parent : transform;
+            field.transform.SetParent(owner, false);
+            field.transform.localPosition = new Vector3(offsetX, centerY, 0f);
+            field.transform.localRotation = Quaternion.identity;
+            activeFx.Add(field.transform);
+
+            // 只取「边缘 / 刻度 / 闪」这几层：它们是环形线稿，压扁后正好贴矩形轮廓；
+            // 底_漫过 与 尘_悬停 是圆形色块，压扁成条会露出明显的椭圆边，不用。
+            string[] names = { "Field_L4_边_断续", "Field_L1_环_刻度", "Field_L2c_余波弧", "Field_L5_闪_展开环" };
+            // 岁月侵蚀：偏暗金 / 铜锈色，和慢摆领域的冷白区分开。
+            Color tint = new Color(1f, 0.86f, 0.52f, 1f);
+
+            var renderers = new List<SpriteRenderer>(names.Length);
+            var baseScale = new List<Vector3>(names.Length);
+            float xScale = Mathf.Max(0.05f, lengthWorld);
+            float yScale = Mathf.Max(0.05f, widthWorld);
+
+            for (int i = 0; i < names.Length; i++)
+            {
+                Sprite sprite = LoadFx(names[i]);
+                if (sprite == null) continue;
+                var child = new GameObject(names[i]);
+                child.transform.SetParent(field.transform, false);
+                // 环形素材按「直径 = 1」绘制，横纵分别缩放即得到目标矩形的长与宽。
+                float native = Mathf.Max(0.01f, sprite.bounds.size.x);
+                Vector3 s = new Vector3(xScale / native, yScale / native, 1f);
+                child.transform.localScale = s;
+                var sr = child.AddComponent<SpriteRenderer>();
+                sr.sprite = sprite;
+                // 地面层特效：压在角色（玩家 10 / AI 5）之下，同时盖住地面贴图。
+                sr.sortingOrder = 2 + i;
+                Color c = tint;
+                c.a = 0f;
+                sr.color = c;
+                renderers.Add(sr);
+                baseScale.Add(s);
+            }
+
+            float elapsed = 0f;
+            while (elapsed < duration)
+            {
+                elapsed += Time.deltaTime;
+                float t = elapsed / duration;
+
+                // 0.00–0.10 淡入，0.75 之后淡出，最后 0.25 秒收到零。
+                float alpha = elapsed < 0.10f ? elapsed / 0.10f
+                    : t > 0.75f ? Mathf.Clamp01((1f - t) / 0.25f) : 1f;
+
+                for (int i = 0; i < renderers.Count; i++)
+                {
+                    SpriteRenderer sr = renderers[i];
+                    if (sr == null) continue;
+
+                    float layerAlpha = alpha;
+                    Vector3 s = baseScale[i];
+
+                    // 展开环（最后一层）：开场 0.45s 由内向外推一次并淡出，之后不再出现。
+                    if (i == renderers.Count - 1)
+                    {
+                        float k = Mathf.Clamp01(elapsed / 0.45f);
+                        layerAlpha = alpha * (1f - k) * 0.9f;
+                        float grow = Mathf.Lerp(0.6f, 1.12f, k);
+                        sr.transform.localScale = new Vector3(s.x * grow, s.y * grow, 1f);
+                    }
+                    else if (i == 1)
+                    {
+                        // 刻度环缓慢自转，暗示「时间在走」。
+                        sr.transform.Rotate(0f, 0f, -26f * Time.deltaTime);
+                    }
+
+                    Color c = tint;
+                    c.a = layerAlpha * (i == 0 ? 0.85f : 0.7f);
+                    sr.color = c;
+                }
+
+                yield return null;
+            }
+
+            activeFx.Remove(field.transform);
+            Destroy(field);
+        }
+
         /// <summary>超我「慢摆」：7 帧 @17.5fps ≈ 0.4s，与技能表前摇一致，结算落在播完时。</summary>
         public bool PlaySuperego(Action impact)
         {
@@ -138,9 +250,24 @@ namespace Ring.Characters
         public bool PlayJump() => Play(jumpFrames, int.MaxValue, 20f, "jump", null);
         public bool PlayDodge() => Play(dodgeFrames, int.MaxValue, dodgeFps, "dodge", null);
 
+        /// <summary>
+        /// 慢摆领域。特效根物体**挂在角色根节点下**，靠它自身的寿命淡出收尾；
+        /// 角色被销毁（重开局 / 退场）时特效随父节点一起消失，不会变成孤儿留到下一局。
+        /// </summary>
         public void PlayTimeField(float radiusWorldUnits, float duration)
         {
             StartCoroutine(TimeFieldRoutine(radiusWorldUnits, duration));
+        }
+
+        private void OnDestroy()
+        {
+            // 协程会随组件销毁而中断，协程末尾的 Destroy 不会执行；这里兜底清掉仍在场的特效。
+            StopAllCoroutines();
+            for (int i = 0; i < activeFx.Count; i++)
+            {
+                if (activeFx[i] != null) Destroy(activeFx[i].gameObject);
+            }
+            activeFx.Clear();
         }
 
         public void CancelAction()
@@ -191,8 +318,13 @@ namespace Ring.Characters
         private IEnumerator TimeFieldRoutine(float radius, float duration)
         {
             GameObject field = new GameObject("钟表师_慢摆领域");
-            // Visual 节点会抬到脚底之上做锚点补偿；领域需要以角色根节点的地面坐标为中心。
-            field.transform.position = transform.parent != null ? transform.parent.position : transform.position;
+            // 挂到角色根节点下：位置以角色脚底为原点，且角色被销毁时领域随之销毁。
+            // （父节点位移不会影响子节点的世界朝向，横版 2D 下无副作用。）
+            Transform owner = transform.parent != null ? transform.parent : transform;
+            field.transform.SetParent(owner, false);
+            field.transform.localPosition = Vector3.zero;
+            field.transform.localRotation = Quaternion.identity;
+            activeFx.Add(field.transform);
             string[] names =
             {
                 "Field_L0_底_漫过", "Field_L1_环_刻度", "Field_L2_扫_彗尾", "Field_L2b_秒跳",
@@ -246,6 +378,7 @@ namespace Ring.Characters
                 }
                 yield return null;
             }
+            activeFx.Remove(field.transform);
             Destroy(field);
         }
 
@@ -257,7 +390,12 @@ namespace Ring.Characters
         private IEnumerator EgoClockRoutine(float duration)
         {
             GameObject clock = new GameObject("钟表师_回溯表盘");
-            clock.transform.position = transform.position + Vector3.up * 0.65f;
+            // 同领域：挂到角色根节点下，位置以脚底为基准（原实现 +0.65 是相对脚底的抬升）。
+            Transform owner = transform.parent != null ? transform.parent : transform;
+            clock.transform.SetParent(owner, false);
+            clock.transform.localPosition = new Vector3(0f, 0.65f, 0f);
+            clock.transform.localRotation = Quaternion.identity;
+            activeFx.Add(clock.transform);
             string[] names = { "Ego_表盘", "Ego_时针", "Ego_分针", "Ego_秒针", "Ego_转轴" };
             var hands = new List<Transform>();
             for (int i = 0; i < names.Length; i++)
@@ -280,6 +418,7 @@ namespace Ring.Characters
                 for (int i = 0; i < hands.Count; i++) hands[i].Rotate(0f, 0f, (i == 2 ? 720f : -90f) * Time.deltaTime);
                 yield return null;
             }
+            activeFx.Remove(clock.transform);
             Destroy(clock);
         }
 
@@ -323,10 +462,20 @@ namespace Ring.Characters
 
         private static Sprite LoadFx(string name)
         {
-            if (!FxSprites.TryGetValue(name, out Sprite sprite))
+            // 只缓存成功结果：加载失败时留空，下次再试，避免一次瞬时失败把特效永久判死。
+            if (FxSprites.TryGetValue(name, out Sprite sprite) && sprite != null)
             {
-                sprite = Resources.Load<Sprite>(FxPath + "/" + name);
+                return sprite;
+            }
+
+            sprite = Resources.Load<Sprite>(FxPath + "/" + name);
+            if (sprite != null)
+            {
                 FxSprites[name] = sprite;
+            }
+            else
+            {
+                Debug.LogWarning("[钟表师特效] 缺少 " + FxPath + "/" + name + "（需导入为 Sprite）。");
             }
             return sprite;
         }

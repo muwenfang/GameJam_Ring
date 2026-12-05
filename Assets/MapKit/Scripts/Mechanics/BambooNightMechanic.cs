@@ -24,14 +24,28 @@ namespace MapKitTest
         /// <summary>雨声循环句柄；本图 Enter/Exit 由 SetActive 驱动，跟着 OnEnable/OnDisable 起停。</summary>
         SfxHandle rainLoop;
 
+        /// <summary>落雷协程句柄（重新展示本图时要能重新接上）。</summary>
+        Coroutine thunderLoop;
+
+        /// <summary>场景 FX 是否已经建过；SetActive 重入时不能再建一遍。</summary>
+        bool sceneBuilt;
+
         void OnEnable()
         {
             // 先起环境音再建 FX：雨声与画面无关，缺 cfg 时也应该是「听得见雨、看不见闪电」而不是整图安静。
             rainLoop = SfxPlayer.PlayLoop(SfxCue.AmbienceBambooRain, 0.9f, 1.2f);
+            ResumeThunder();
         }
 
         void OnDisable()
         {
+            // SetActive(false) 会掐掉本物体上的协程，句柄要一起清掉，否则重入时以为还在跑。
+            if (thunderLoop != null)
+            {
+                StopCoroutine(thunderLoop);
+                thunderLoop = null;
+            }
+
             SfxPlayer.StopLoop(rainLoop, 0.8f);
             rainLoop = null;
         }
@@ -41,7 +55,23 @@ namespace MapKitTest
             base.Awake();
             if (cfg == null) return;
             BuildScene();
-            StartCoroutine(ThunderLoop());
+            sceneBuilt = true;
+            ResumeThunder();
+        }
+
+        /// <summary>
+        /// 接上落雷循环（幂等）。
+        /// 位置钟声把本图换回来时，BattleMapPresenter 是先 Exit→SetActive(false)、再 Enter→SetActive(true)，
+        /// 停掉的协程不会自己复活；只有 Start 里起循环的话，第二次进雨林就只剩雨声没有雷电。
+        /// </summary>
+        void ResumeThunder()
+        {
+            if (!sceneBuilt || thunderLoop != null || !isActiveAndEnabled)
+            {
+                return;
+            }
+
+            thunderLoop = StartCoroutine(ThunderLoop());
         }
 
         void BuildScene()

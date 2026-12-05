@@ -582,6 +582,32 @@ namespace Ring.Flow
             return fallback != null && fallback.IsActing;
         }
 
+        private void OnDestroy()
+        {
+            ClearProjectileViews();
+
+            // 剑域是独立根节点，不随角色销毁；角色退场 / 重开局时由这里收尾。
+            if (swordDomain != null)
+            {
+                Destroy(swordDomain.gameObject);
+                swordDomain = null;
+            }
+        }
+
+        /// <summary>
+        /// 清掉本施法者持有的全部弹道视觉。视图挂在角色节点下，角色销毁时理论上会一起走；
+        /// 但重开局是「帧末 Destroy」，同帧内旧视图仍会被同步一遍，显式清理可以避免跨局闪一帧残影。
+        /// </summary>
+        private void ClearProjectileViews()
+        {
+            foreach (KeyValuePair<ProjectileState, ProjectileView> pair in projectileViews)
+            {
+                if (pair.Value != null) Destroy(pair.Value.gameObject);
+            }
+
+            projectileViews.Clear();
+        }
+
         private void AbortCastOnDeath()
         {
             if (castPhase == CastPhase.Idle && !subscribedToDamage)
@@ -677,6 +703,10 @@ namespace Ring.Flow
             castPhase = CastPhase.Idle;
             castEffectResolved = false;
             ReleaseMovementLock();
+
+            // 施法者被停用 / 销毁时，挂在自己节点下的弹道视觉一并回收，
+            // 否则「帧末 Destroy」的间隙里旧飞刃 / 旧箭会被同步一帧，跨局留下残影。
+            ClearProjectileViews();
         }
 
         // ---------------- UI 按钮入口 ----------------
@@ -1061,9 +1091,22 @@ namespace Ring.Flow
 
             // 朝向在「按下瞬间」锁定：结算要等前摇结束，届时走位可能已经改了朝向。
             Vec2 aimedDirection = GetAimDirection();
+
+            // 钟表师本我「催龄」：Rect（前方 2×4 格）。它不是 Self 也不是弹道，
+            // 以前只落到 TryPlayCasterAction 播一遍普通挥砍，画面上完全看不出区域效果。
+            // 这里把「区域特效」挂到结算那一刻，和伤害/减速/削防同时出现。
+            ClockmakerSpriteAnimation clockmaker = ClockmakerAnimation;
+            bool agingField = definition.Persona == PersonaId.Clockmaker
+                && slot == AbilitySlot.Id
+                && definition.Shape == AbilityShape.Rect;
             System.Action resolve = GuardEffect(serial, () =>
             {
                 PlayImpactCue(definition, slot);
+                if (agingField && clockmaker != null)
+                {
+                    SpawnAgingField(definition, clockmaker, aimedDirection);
+                }
+
                 ResolveShape(definition, aimedDirection,
                     definition.Damage, DamageTags.Skill,
                     definition.KnockbackCells, definition.SlowPercent, definition.SlowSeconds,
@@ -1071,7 +1114,6 @@ namespace Ring.Flow
                     EffectDuration(definition));
             });
 
-            ClockmakerSpriteAnimation clockmaker = ClockmakerAnimation;
             if (clockmaker != null && definition.Persona == PersonaId.Clockmaker)
             {
                 if (slot == AbilitySlot.Id && clockmaker.PlayId(resolve))
@@ -1153,6 +1195,36 @@ namespace Ring.Flow
             SkillGroundRing.Spawn(transform, ringColor, diameter, duration);
         }
 
+        /// <summary>
+        /// 钟表师本我「催龄」的区域表现：在 Rect 判定区（前方 AreaLengthCells × AreaWidthCells 格）
+        /// 的几何中心铺一层加速流失的钟面，并沿区域长边补一条地面光带。
+        ///
+        /// 坐标口径与 <see cref="ResolveShape"/> 完全一致：起点是角色脚底、
+        /// 沿 <paramref name="direction"/> 前推，因此视觉区域与命中区域是同一块地方。
+        /// </summary>
+        private void SpawnAgingField(AbilityDefinition definition, ClockmakerSpriteAnimation clockmaker,
+            Vec2 direction)
+        {
+            float cell = Mathf.Max(0.01f, unitsPerCell);
+            float lengthCells = definition.AreaLengthCells > 0f ? definition.AreaLengthCells : 2f;
+            float widthCells = definition.AreaWidthCells > 0f ? definition.AreaWidthCells : 2f;
+
+            // Rect 的矩形是「从施法者沿朝向伸出」的，中心落在半程处。
+            float forward = lengthCells * 0.5f * cell;
+            float side = direction.X >= 0f ? 1f : -1f;
+            float centerY = widthCells * 0.5f * cell;
+
+            clockmaker.PlayAgingField(side * forward, centerY,
+                lengthCells * cell, widthCells * cell,
+                Mathf.Max(0.8f, EffectDuration(definition)));
+
+            // 再补一条压在地面的光带，让「这一整块区域」的边界在暗背景上也读得出来。
+            // 光带挂在角色节点下、随角色销毁，长度直接取区域长边。
+            Color bandColor = new Color(1f, 0.84f, 0.48f, 1f);
+            SkillGroundRing.Spawn(transform, bandColor, lengthCells * cell * 0.9f,
+                Mathf.Max(0.9f, EffectDuration(definition)));
+        }
+
         // ---------------- 弹道 ----------------
 
         private void SpawnProjectiles(AbilityDefinition definition, AbilitySlot slot, Vec2 direction,
@@ -1163,7 +1235,6 @@ namespace Ring.Flow
             Vec2 origin = ToVec2(transform.position);
             float width = definition.AreaWidthCells > 0f ? definition.AreaWidthCells : 0.5f;
             float distance = definition.RangeCells > 0f ? definition.RangeCells : Mathf.Max(1f, definition.AreaLengthCells);
-
             // 平A 的射程还会被卡牌/姿态抬高（DerivedAbilityStats.AttackRangeCells）；
             // 弹道必须跟着变，否则箭会在 8 格外凭空消失。
             if (rangeOverrideCells > distance)
@@ -1177,6 +1248,19 @@ namespace Ring.Flow
             // 还要求施法者本人确实挂着游侠的序列帧（拆卡/复制体/其他角色借卡时不会射箭）。
             bool arrowVisual = definition.Persona == PersonaId.Ranger && RangerAnimation != null;
             bool clockBladeVisual = definition.Persona == PersonaId.Clockmaker && definition.Returns;
+
+            // 蒸汽铳弹丸：判据同样看「技能归属 + 施法者是否挂着蒸汽师序列帧」。
+            // 贴图由 ProjectileView 程序化生成，没有资源可缺，所以只要有分镜就画成弹丸。
+            bool steamPelletVisual = definition.Persona == PersonaId.SteamMechanic && SteamAnimation != null;
+
+            // 蒸汽铳的弹丸从枪口出膛，不从脚底中心出膛：把弹道起点沿朝向推到身体边缘。
+            // 判定的「飞行距离」同步扣掉这段位移，弹丸的落点才与射程一致。
+            if (steamPelletVisual)
+            {
+                float muzzleForward = unitsPerCell * 0.45f;
+                origin += direction * muzzleForward;
+                distance = Mathf.Max(0.5f, distance - muzzleForward / Mathf.Max(0.0001f, unitsPerCell));
+            }
 
             if (definition.Shape == AbilityShape.Fan && definition.PelletCount > 1)
             {
@@ -1203,7 +1287,8 @@ namespace Ring.Flow
                     VulnerabilitySeconds = EffectDuration(definition),
                     Slot = (int)slot,
                     ArrowVisual = arrowVisual,
-                    ClockBladeVisual = clockBladeVisual
+                    ClockBladeVisual = clockBladeVisual,
+                    SteamPelletVisual = steamPelletVisual
                 };
                 projectiles.SpawnFan(template, definition.PelletCount, definition.SpreadDegrees);
                 return;
@@ -1233,7 +1318,8 @@ namespace Ring.Flow
                 VulnerabilitySeconds = EffectDuration(definition),
                 Slot = (int)slot,
                 ArrowVisual = arrowVisual,
-                ClockBladeVisual = clockBladeVisual
+                ClockBladeVisual = clockBladeVisual,
+                SteamPelletVisual = steamPelletVisual
             });
         }
 
@@ -1323,7 +1409,8 @@ namespace Ring.Flow
                 Mathf.Max(1f, definition.AreaLengthCells),
                 Mathf.Max(0.5f, definition.AreaWidthCells),
                 duration,
-                instance.Id);
+                instance.Id,
+                unitsPerCell);
 
             if (logCasts)
             {
@@ -1353,6 +1440,15 @@ namespace Ring.Flow
             BasicAttackHitResult basicHit = default;
             if (projectile.Spec.Slot == (int)AbilitySlot.BasicAttack)
             {
+                // 散弹的伤害口径是「整发 = PelletDamage × PelletCount」，不是「每枚 = 全额」。
+                // 4 枚弹丸会各自飞到目标身上（这正是要的视觉），但同一次开火的同一目标只结算一次，
+                // 否则正对目标时 4 枚全中会打出 4 倍伤害，等于把散弹变成处决技。
+                if (projectile.Spec.SteamPelletVisual
+                    && resolvedTargets.Contains(victim.Id))
+                {
+                    return;
+                }
+
                 basicHit = instance.NotifyBasicAttackHit(victim.Id);
                 finalDamage += basicHit.BonusDamage;
             }
@@ -1381,6 +1477,21 @@ namespace Ring.Flow
                 if (!result.Killed)
                 {
                     instance.NotifyDamageDealt();
+                }
+
+                // 记下本发已结算的目标：同一批散弹里后到的弹丸只留白汽、不再扣血。
+                if (projectile.Spec.SteamPelletVisual)
+                {
+                    resolvedTargets.Add(victim.Id);
+                }
+
+                // 蒸汽弹丸命中：在命中点补一小簇白汽，让「打中了」这件事在画面上有交代。
+                // 纯表现，不参与判定；生成后自行销毁，不挂在角色节点下。
+                if (projectile.Spec.SteamPelletVisual)
+                {
+                    ProjectileView.SpawnSteamPuff(
+                        new Vector3(point.X, point.Y + 0.85f, 0f),
+                        Mathf.Max(0.18f, unitsPerCell * 0.42f));
                 }
             }
         }
@@ -1950,6 +2061,17 @@ namespace Ring.Flow
                 return;
             }
 
+            // 蒸汽铳（散弹）：4 枚弹丸各自飞出去、各自结算，才算得上「铳」。
+            // 以前这里被合并成一次瞬时判定，画面上只有角色开火动作、没有任何弹丸。
+            // 施法者没挂蒸汽师分镜时仍退回下面的瞬时判定，避免无图时飞白点。
+            if (rangedBasic && definition.Persona == PersonaId.SteamMechanic && SteamAnimation != null)
+            {
+                resolvedTargets.Clear();
+                SpawnProjectiles(definition, AbilitySlot.BasicAttack, aimedDirection,
+                    instance.Derived.AttackRangeCells);
+                return;
+            }
+
             DerivedAbilityStats derived = instance.Derived;
             CharacterInstance target = FindBasicAttackTarget(definition, aimedDirection,
                 Mathf.Max(0.5f, derived.AttackRangeCells));
@@ -2228,10 +2350,23 @@ namespace Ring.Flow
                     }
                     else if (state.Spec.ClockBladeVisual)
                     {
-                        Sprite blade = Resources.Load<Sprite>("ClockmakerFX/ClockBlade");
-                        view.ApplyClockBlade(blade, 0.52f);
+                        // 贴图按名缓存，加载失败时 ProjectileView 会退到程序化表盘，不会只剩白点。
+                        view.ApplyClockBlade(ProjectileView.ClockBladeSprite(), 0.52f);
                         view.SetTint(Color.white);
                         view.SetVisualOffset(new Vector2(0f, 0.9f));
+                    }
+                    else if (state.Spec.SteamPelletVisual)
+                    {
+                        // 弹丸贴图自带黄铜色与尾焰，染色会把它压成一片淡黄，这里还原为原色。
+                        // 尺寸按格距换算：1 格宽的地面大约放得下 9 枚弹丸，不至于糊成一团光。
+                        view.ApplySteamPellet(Mathf.Max(0.10f, unitsPerCell * 0.30f));
+                        view.SetTint(Color.white);
+
+                        // 枪口高度 ≈ 角色胸口（蒸汽师身高 1.45，铳管抬到约 1.0）。
+                        // 横向偏移不再重复叠加：弹道起点本身已经推到枪口前方（见 SpawnProjectiles），
+                        // 这里再往外推会让弹丸在离膛瞬间「跳」一下。
+                        float pitch = Mathf.Clamp(state.Spec.Direction.Y, -0.6f, 0.6f);
+                        view.SetVisualOffset(new Vector2(0f, 1.0f + pitch * 0.5f));
                     }
 
                     projectileViews[state] = view;
