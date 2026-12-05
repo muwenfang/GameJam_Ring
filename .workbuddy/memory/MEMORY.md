@@ -65,6 +65,7 @@
 - 音效跟**起手**不跟命中帧（例外：催龄命中帧补 13b）；人机倍率 0.35~0.6；钟声只 `Executed` 才响；逆时走 `AbilityRuntime.Rewound` 事件（特质不走 `Cast()`）。
 - 界面点击 `UiClickSfx.InstallAll` 扫全部 Canvas，跳过 `HudCanvas`；地图环境挂在机制脚本里（Bamboo `OnEnable/OnDisable`、Steam 预警/喷发、Forest 每批一声）。
 - 加槽位：枚举末尾追加 → `SfxCues.Count/Names/FileHints` → `SfxLibrary.CreateEntry` → `AbilitySfxMap`；再跑菜单「钟声/音效/从素材生成音效库」补数组。
+- **全局静音坑**：uGUI `Slider` 序列化默认 `m_Value = 0`；`ApplySavedPlayerSettings` 无存档时必须默认 1，不能拿滑条初值兜底，否则首启 `AudioListener.volume = 0` 并被存进 `PlayerPrefs("Ring.Volume")` → 全哑。`SfxPlayer.WarnIfMasterSilent` 会告警。
 
 ## 工具链
 - 校验：`dotnet build .check/check.csproj --no-restore -v q --nologo`；编辑器工具另加 `/p:DefineConstants=UNITY_EDITOR`。

@@ -982,10 +982,11 @@ namespace Ring.UI
 
         private void ApplySavedPlayerSettings()
         {
-            // 音量：滑条 → AudioListener.volume。没存过就沿用场景里滑条的初值，尊重原本的界面状态。
-            float volume = PlayerPrefs.HasKey(VolumeKey)
-                ? PlayerPrefs.GetFloat(VolumeKey, 1f)
-                : (volumeSlider != null ? volumeSlider.value : 1f);
+            // 音量：滑条 → AudioListener.volume。
+            // 没存过时必须默认 1，不能沿用滑条的序列化初值：手搭的 uGUI Slider 默认 m_Value = 0，
+            // 一进游戏就会把 AudioListener.volume 压成 0（整局静音，动作/钟声/界面音一起哑），
+            // 用户再碰一下滑条就把 0 写进 PlayerPrefs，从此每局都是静音。
+            float volume = PlayerPrefs.HasKey(VolumeKey) ? PlayerPrefs.GetFloat(VolumeKey, 1f) : 1f;
             AudioListener.volume = Mathf.Clamp01(volume);
 
             if (volumeSlider != null)
@@ -994,6 +995,9 @@ namespace Ring.UI
                 volumeSlider.onValueChanged.AddListener(HandleVolumeChanged);
                 volumeSlider.SetValueWithoutNotify(AudioListener.volume);
             }
+
+            Debug.Log("[音效] 全局音量 = " + AudioListener.volume.ToString("0.00")
+                + (PlayerPrefs.HasKey(VolumeKey) ? "（读自 PlayerPrefs）" : "（无存档，用默认 1）"), this);
 
             // 全屏：打包后恢复上次的选择；编辑器里不动窗口，免得一按 Play 就全屏。
             if (!Application.isEditor && PlayerPrefs.GetInt(FullScreenKey, Screen.fullScreen ? 1 : 0) == 1)

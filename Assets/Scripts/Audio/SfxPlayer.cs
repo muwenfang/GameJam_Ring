@@ -24,6 +24,9 @@ namespace Ring.Audio
 
         private static SfxHost host;
 
+        /// <summary>全局静音告警是否已打过（每次进入 Play 只提示一次，避免刷屏）。</summary>
+        private static bool warnedSilent;
+
         /// <summary>临时总开关（剧情静音、结算界面等场景用；设置面板的滑条走 AudioListener.volume）。</summary>
         public static bool Muted { get; set; }
 
@@ -38,11 +41,29 @@ namespace Ring.Audio
                 return;
             }
 
+            WarnIfMasterSilent();
+
             SfxHost target = EnsureHost();
             if (target != null)
             {
                 target.PlayOneShot(cue, volumeScale, pitchScale);
             }
+        }
+
+        /// <summary>
+        /// 全局音量是 0 时，所有音效都不会响，但代码层面看不出任何异常；
+        /// 这里主动喊一次，避免把「设置面板音量被存成 0」误判成音效没接上。
+        /// </summary>
+        private static void WarnIfMasterSilent()
+        {
+            if (warnedSilent || AudioListener.volume > 0.0001f)
+            {
+                return;
+            }
+
+            warnedSilent = true;
+            Debug.LogWarning("[音效] AudioListener.volume = 0，所有音效都会被静音。"
+                + "请检查设置面板的音量滑条；存档键为 PlayerPrefs「Ring.Volume」。");
         }
 
         /// <summary>开始一条循环环境音；返回句柄，交给 <see cref="StopLoop"/> 淡出。</summary>
@@ -74,6 +95,7 @@ namespace Ring.Audio
         /// <summary>丢弃缓存（重新加载音效表 / 自动化测试用）。</summary>
         public static void ResetCache()
         {
+            warnedSilent = false;
             if (host != null)
             {
                 host.ResetCache();
