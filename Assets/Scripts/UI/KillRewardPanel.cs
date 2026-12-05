@@ -219,10 +219,6 @@ namespace Ring.UI
                 new Vector2(470f, 78f), OnHeal, 30);
             healButton.GetComponent<Image>().color = new Color(0.24f, 0.34f, 0.28f, 1f);
 
-            UiBuilder.CreateButton(root, "追踪：" + offer.VictimName,
-                new Vector2(0.5f, 0.5f), new Vector2(0f, -305f),
-                new Vector2(560f, 66f), OnTrack, 26);
-
             UiBuilder.CreateText(root, "Hint",
                 string.IsNullOrEmpty(offer.HealHint)
                     ? "时停中：五槽（含普攻）任选一张替换自己的同槽位；被夺方会从总池随机补一张。不替换则恢复至满生命。"
@@ -291,14 +287,6 @@ namespace Ring.UI
             if (gate != null)
             {
                 gate.ChooseHeal();
-            }
-        }
-
-        private void OnTrack()
-        {
-            if (gate != null)
-            {
-                gate.ChooseB();
             }
         }
     }

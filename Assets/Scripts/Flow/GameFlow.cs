@@ -618,8 +618,6 @@ namespace Ring.Flow
                     : "时停中：任选一张替换自己对应槽位；被夺方会从总池随机补一张。不替换则恢复至满生命。",
                 ChoiceA = KillRewardChoice.SwapCard,
                 LabelA = "确认替换",
-                ChoiceB = KillRewardChoice.TrackTarget,
-                LabelB = "追踪：" + victim.DisplayName,
                 HealLabel = elimination ? "放弃替换 · 回复 20%" : "放弃替换 · 回复至 100%",
                 HealHint = elimination
                     ? "时停中：五槽任选一张替换自己的同槽位；牌已在组件池里。不替换则恢复 20% 生命。"
